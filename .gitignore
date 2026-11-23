@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env*
+!.env.example
+.local/
+PREREQUISITES.md
+IMPLEMENTATION_PLAN.md
+docs/egress.md
+.DS_Store
+supabase/.temp/

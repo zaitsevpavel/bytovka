@@ -1,0 +1,2 @@
+export const vapidPublic =
+  'BEC3ZobheLiU9ahDQAoNm2-cYBLSkVLUZ_AA_ZbkLjJZzsBHzbYv8yrp4bQxit1bWuNuqnDJlLyrad8c9ROhxiQ'
