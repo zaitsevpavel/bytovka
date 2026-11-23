@@ -573,3 +573,19 @@ fieldset {
     margin-top: 28px;
   }
 }
+.draftrow {
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0;
+}
+.draftcheck {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+.draftcheck input {
+  width: 18px;
+  min-height: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}

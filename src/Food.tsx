@@ -8,6 +8,8 @@ import {
   meals,
   monday,
   newSlot,
+  recipeMeals,
+  suggestMenu,
   plus,
   type Meal,
   type Recipe,
@@ -42,6 +44,7 @@ function RecipeEditor({ c, recipe }: { c: Controls; recipe?: Recipe }) {
             items: ingredients(fd(f, 'items')),
             steps: fd(f, 'steps'),
             source: recipe?.source,
+            meals: f.getAll('meals').map(String) as Meal[],
           }
           if (!r.items.length) throw Error('Добавьте хотя бы один ингредиент.')
           if (
@@ -89,6 +92,23 @@ function RecipeEditor({ c, recipe }: { c: Controls; recipe?: Recipe }) {
             .join('\n')}
         />
       </label>
+      <fieldset>
+        <legend>Предлагать на</legend>
+        {meals.map((meal) => (
+          <label key={meal} className="draftcheck">
+            <input
+              type="checkbox"
+              name="meals"
+              value={meal}
+              defaultChecked={(recipe
+                ? recipeMeals(recipe)
+                : ['Обед', 'Ужин']
+              ).includes(meal)}
+            />
+            {meal}
+          </label>
+        ))}
+      </fieldset>
       <label>
         Как готовить
         <textarea name="steps" rows={3} defaultValue={recipe?.steps} />
@@ -500,6 +520,86 @@ function ExternalRecipes({ c }: { c: Controls }) {
     </>
   )
 }
+function WeekDraft({ c, week }: { c: Controls; week: string }) {
+  const [error, setError] = useState('')
+  const h = c.v.doc
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault()
+        const f = new FormData(e.currentTarget)
+        const selected = f.getAll('meal').map(String) as Meal[]
+        if (!selected.length) {
+          setError('Выберите хотя бы один приём пищи.')
+          return
+        }
+        const available = selected.filter((meal) =>
+          h.recipes.some((r) => recipeMeals(r).includes(meal)),
+        )
+        if (available.length < selected.length) {
+          setError(
+            'Отметьте подходящие рецепты в библиотеке для: ' +
+              selected.filter((meal) => !available.includes(meal)).join(', '),
+          )
+          return
+        }
+        let added = 0
+        if (
+          await c.save((d) => {
+            added = suggestMenu(
+              d,
+              week,
+              c.day,
+              selected,
+              c.v.members.map((p) => p.id),
+              Number(f.get('portions')),
+            )
+          })
+        ) {
+          c.close()
+          c.notify(
+            added
+              ? 'Добавлено в черновик: ' + added
+              : 'На выбранные дни все приёмы пищи уже заполнены.',
+          )
+        }
+      }}
+    >
+      <p>
+        Заполним свободные места с {pretty(week > c.day ? week : c.day)}.
+        Завтраки готовим свежими. Для обедов и ужинов подберём блюда на
+        несколько порций.
+      </p>
+      <fieldset>
+        <legend>Приёмы пищи</legend>
+        {meals.map((meal) => (
+          <label className="draftcheck" key={meal}>
+            <input
+              type="checkbox"
+              name="meal"
+              value={meal}
+              defaultChecked={meal !== 'Перекус'}
+            />{' '}
+            {meal}
+          </label>
+        ))}
+      </fieldset>
+      <label>
+        Порций за один приём
+        <input
+          name="portions"
+          type="number"
+          min="1"
+          max="30"
+          required
+          defaultValue={c.v.members.length || 2}
+        />
+      </label>
+      {error && <p role="alert">{error}</p>}
+      <button className="primary">Предложить меню</button>
+    </form>
+  )
+}
 export function Food({ c }: { c: Controls }) {
   const [view, setView] = useState('Меню'),
     [week, setWeek] = useState(monday(c.day))
@@ -555,47 +655,10 @@ export function Food({ c }: { c: Controls }) {
           </div>
           <div className="actions standalone">
             <button
-              onClick={async () => {
-                if (!h.recipes.length) {
-                  c.notify('Добавьте рецепт в библиотеку.')
-                  return
-                }
-                await c.save((d) => {
-                  for (let i = 0; i < 7; i++) {
-                    const date = plus(week, i)
-                    if (
-                      d.slots.some((s) => s.date === date && s.meal === 'Ужин')
-                    )
-                      continue
-                    const prev = d.slots.find(
-                      (s) =>
-                        s.date === plus(date, -1) &&
-                        s.meal === 'Ужин' &&
-                        s.mode === 'Готовить',
-                    )
-                    const used = prev
-                      ? d.slots
-                          .filter((s) => s.batch === prev.batch)
-                          .reduce((n, s) => n + s.servings, 0)
-                      : 0
-                    let next: Slot
-                    if (prev && prev.yield - used >= 2)
-                      next = { ...prev, id: id(), date, mode: 'Разогреть' }
-                    else {
-                      next = newSlot(
-                        date,
-                        'Ужин',
-                        d.recipes[Math.floor(i / 2) % d.recipes.length],
-                        2,
-                        c.v.members[Math.floor(i / 2) % c.v.members.length].id,
-                      )
-                      next.yield = 4
-                    }
-                    d.slots.push(next)
-                  }
-                  invalidate(d, week)
-                })
-              }}
+              disabled={plus(week, 6) < c.day}
+              onClick={() =>
+                c.show('Черновик на неделю', <WeekDraft c={c} week={week} />)
+              }
             >
               Предложить неделю
             </button>

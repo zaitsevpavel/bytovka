@@ -29,4 +29,12 @@ self.addEventListener('notificationclick',e=>{e.notification.close();let target=
     },
   }
 }
-export default defineConfig({ base: './', plugins: [offline()] })
+export default defineConfig({
+  base: './',
+  plugins: [offline()],
+  build: {
+    rollupOptions: {
+      output: { manualChunks: { supabase: ['@supabase/supabase-js'] } },
+    },
+  },
+})

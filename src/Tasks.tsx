@@ -10,13 +10,8 @@ import {
 } from './domain'
 import type { Controls } from './types'
 import { fd, Icon, pretty } from './ui'
-const periods: Record<Task['repeat'], string> = {
-  once: 'Один раз',
-  daily: 'Каждый день',
-  weekly: 'Каждую неделю',
-  biweekly: 'Раз в две недели',
-  monthly: 'Раз в месяц',
-}
+import { TaskImport } from './TaskImport'
+import { periods } from './taskDraft'
 export function TaskEditor({ c, task }: { c: Controls; task?: Task }) {
   const { v, save, close, day } = c,
     members = v.members
@@ -29,6 +24,7 @@ export function TaskEditor({ c, task }: { c: Controls; task?: Task }) {
           cap = f.getAll('can').map(String),
           wants = f.getAll('want').map(String)
         const pinned = fd(f, 'pin'),
+          currentAssignment = fd(f, 'current'),
           date = fd(f, 'date'),
           soft = fd(f, 'soft')
         if (soft && soft > date) {
@@ -39,9 +35,17 @@ export function TaskEditor({ c, task }: { c: Controls; task?: Task }) {
           setError('Закрепить можно только за тем, кто может выполнить дело.')
           return
         }
+        if (currentAssignment && !cap.includes(currentAssignment)) {
+          setError(
+            'На этот раз тоже нужен участник, который может выполнить дело.',
+          )
+          return
+        }
         const updated: Task = {
+          ...task,
           id: task?.id || id(),
           title: fd(f, 'title'),
+          notes: fd(f, 'notes'),
           owner: chooseOwner(
             v.doc,
             members.map((p) => p.id),
@@ -58,7 +62,11 @@ export function TaskEditor({ c, task }: { c: Controls; task?: Task }) {
           date,
           time: fd(f, 'time'),
           soft,
-          assigned: task?.assigned || '',
+          assigned: currentAssignment,
+          assignedManually:
+            currentAssignment === task?.assigned
+              ? task?.assignedManually
+              : !!currentAssignment,
           done: task?.done || false,
           skip: task?.skip || 0,
         }
@@ -81,6 +89,15 @@ export function TaskEditor({ c, task }: { c: Controls; task?: Task }) {
           maxLength={100}
           defaultValue={task?.title}
           placeholder="Например, разобрать стирку"
+        />
+      </label>
+      <label>
+        Подробности
+        <textarea
+          name="notes"
+          defaultValue={task?.notes || ''}
+          maxLength={6000}
+          rows={2}
         />
       </label>
       <div className="fields">
@@ -177,6 +194,17 @@ export function TaskEditor({ c, task }: { c: Controls; task?: Task }) {
           ))}
         </select>
       </label>
+      <label>
+        Кто делает на этот раз
+        <select name="current" defaultValue={task?.assigned || ''}>
+          <option value="">По распределению</option>
+          {members.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </label>
       {error && <p role="alert">{error}</p>}
       <button className="primary">Сохранить</button>
     </form>
@@ -204,7 +232,7 @@ export function TaskRow({ c, t }: { c: Controls; t: Task }) {
       <button
         className={'check ' + (t.done ? 'checked' : '')}
         aria-label={'Выполнить: ' + t.title}
-        disabled={t.done}
+        disabled={t.done || (!!t.capable && !t.capable.includes(v.me))}
         onClick={() => save((h) => finish(h, t.id, v.me, day))}
       >
         {t.done && <Icon name="check" size={15} />}
@@ -218,7 +246,11 @@ export function TaskRow({ c, t }: { c: Controls; t: Task }) {
         </button>
         <p>
           {name} · {pretty(t.date)} в {t.time}
-          {t.assigned ? ' · подхват' : ''}
+          {t.assigned
+            ? t.assignedManually
+              ? ' · на этот раз'
+              : ' · подхват'
+            : ''}
         </p>
         {t.skip > 0 && <small>Пропущено периодов: {t.skip}</small>}
         {late && !t.done && <small className="danger">Срок прошёл</small>}
@@ -244,6 +276,7 @@ export function TaskRow({ c, t }: { c: Controls; t: Task }) {
                     save((h) => {
                       const x = h.tasks.find((a) => a.id === t.id)!
                       x.assigned = v.me
+                      x.assignedManually = false
                     })
                   }
                 >
@@ -305,6 +338,12 @@ export function Tasks({ c }: { c: Controls }) {
           </p>
         )}
       </div>
+      <button
+        className="text"
+        onClick={() => c.show('Импорт домашних дел', <TaskImport c={c} />)}
+      >
+        Импорт из черновика
+      </button>
     </>
   )
 }

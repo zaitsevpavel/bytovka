@@ -8,6 +8,7 @@ export type Recipe = {
   items: Ingredient[]
   steps: string
   source?: string
+  meals?: Meal[]
 }
 export type Task = {
   id: string
@@ -20,11 +21,14 @@ export type Task = {
   time: string
   soft: string
   assigned: string
+  assignedManually?: boolean
   skip: number
   done: boolean
   preferred?: string[]
   capable?: string[]
   pinned?: boolean
+  notes?: string
+  importKey?: string
 }
 export type Slot = {
   id: string
@@ -73,7 +77,14 @@ const sample = (
   servings: number,
   items: Ingredient[],
   steps: string,
-): Recipe => ({ id: slug, title, servings, items, steps })
+): Recipe => ({
+  id: slug,
+  title,
+  servings,
+  items,
+  steps,
+  meals: slug === 'eggs' ? ['Завтрак'] : ['Обед', 'Ужин'],
+})
 export const basicRecipes = [
   sample(
     'eggs',
@@ -322,6 +333,87 @@ export function newSlot(
     mode: 'Готовить',
     cooked: false,
   }
+}
+export function recipeMeals(recipe: Recipe): Meal[] {
+  return recipe.meals ?? (recipe.id === 'eggs' ? ['Завтрак'] : ['Обед', 'Ужин'])
+}
+export function suggestMenu(
+  home: Home,
+  week: string,
+  firstDay: string,
+  selected: Meal[],
+  people: string[],
+  portions: number,
+) {
+  const created = new Set<string>()
+  const turns = new Map<Meal, number>()
+  let added = 0
+  let cookTurn = 0
+  for (let i = 0; i < 7; i++) {
+    const date = plus(week, i)
+    if (date < firstDay) continue
+    for (const meal of meals) {
+      if (
+        !selected.includes(meal) ||
+        home.slots.some((s) => s.date === date && s.meal === meal)
+      )
+        continue
+      const reuse =
+        (meal === 'Обед' || meal === 'Ужин') &&
+        home.slots.find((s) => {
+          if (
+            s.mode !== 'Готовить' ||
+            !recipeMeals(s.recipe).includes(meal) ||
+            (s.meal !== 'Обед' && s.meal !== 'Ужин') ||
+            s.date < plus(date, -1) ||
+            s.date > date ||
+            (s.date === date && meals.indexOf(s.meal) >= meals.indexOf(meal))
+          )
+            return false
+          const used = home.slots
+            .filter((p) => p.batch === s.batch)
+            .reduce((n, p) => n + p.servings, 0)
+          return (
+            s.yield - used >= portions ||
+            (created.has(s.batch) && used === s.servings)
+          )
+        })
+      if (reuse) {
+        const used = home.slots
+          .filter((s) => s.batch === reuse.batch)
+          .reduce((n, s) => n + s.servings, 0)
+        reuse.yield = Math.max(reuse.yield, used + portions)
+        home.slots.push({
+          ...reuse,
+          id: id(),
+          meal,
+          date,
+          servings: portions,
+          mode: 'Разогреть',
+        })
+      } else {
+        const recipes = home.recipes.filter((r) =>
+          recipeMeals(r).includes(meal),
+        )
+        if (!recipes.length) continue
+        const n = turns.get(meal) ?? 0
+        const slot = newSlot(
+          date,
+          meal,
+          recipes[n % recipes.length],
+          portions,
+          people[cookTurn % people.length] || '',
+        )
+        turns.set(meal, n + 1)
+        cookTurn++
+        home.slots.push(slot)
+        created.add(slot.batch)
+      }
+      added++
+    }
+  }
+  if (added) invalidate(home, week)
+  return added
 }
 export function cookBatch(
   h: Home,
