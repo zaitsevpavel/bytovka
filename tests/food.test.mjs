@@ -168,3 +168,29 @@ test('разогрев внутри горизонта не заказывает
   h.approved = [plus(week, 7)]
   assert.deepEqual(shopping(h, week, 14), [])
 })
+test('изменение текущей недели сохраняет объём прошлой партии и уже списанный состав', () => {
+  const h = initial('UTC'),
+    root = newSlot(week, 'Ужин', recipe, 1, 'p'),
+    next = plus(week, 7)
+  const part = {
+    ...root,
+    id: 'later',
+    mode: 'Разогреть',
+    date: next,
+    omitted: [],
+  }
+  root.yield = 2
+  root.sizeToMenu = true
+  h.recipes = [recipe]
+  h.slots = [root, part]
+  h.approved = [week, next]
+  changeWeekRecipe(h, next, recipe.id, true, next)
+  assert.equal(root.yield, 2)
+  assert.deepEqual(h.approved, [week])
+  h.slots.push(part)
+  cookBatch(h, root, 'p', week, '')
+  const actual = batchItems(h.slots, root)
+  removeSlots(h, new Set([part.id]))
+  assert.deepEqual(batchItems(h.slots, root), actual)
+  assert.equal(actual.find((i) => i.name === 'Зелень').qty, 4)
+})

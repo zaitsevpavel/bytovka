@@ -283,15 +283,15 @@ function SlotEditor({
               existing?.mode === 'Готовить' &&
               (related.length || existing.frozenYield || existing.prepYield)
             ) {
-              replaceBatch(d, existing, slot)
+              replaceBatch(d, existing, slot, c.day)
               return
             }
             if (existing) {
-              invalidateBatch(d, existing)
-              removeSlots(d, new Set([existing.id]), slot)
+              invalidateBatch(d, existing, c.day)
+              removeSlots(d, new Set([existing.id]), slot, c.day)
             }
             d.slots.push(slot)
-            invalidateBatch(d, slot)
+            invalidateBatch(d, slot, c.day)
           })
         )
           c.close()
@@ -484,7 +484,7 @@ function Composition({ c, slot }: { c: Controls; slot: Slot }) {
             row.omitted = row.recipe.items
               .map(key)
               .filter((k) => !included.includes(k))
-            invalidateBatch(h, row)
+            invalidateBatch(h, row, c.day)
           })
         )
           c.close()
@@ -724,8 +724,8 @@ function RecipeView({
                 }
                 if (
                   await c.save((h) => {
-                    invalidateBatch(h, slot)
-                    removeSlots(h, new Set([slot.id]))
+                    invalidateBatch(h, slot, c.day)
+                    removeSlots(h, new Set([slot.id]), undefined, c.day)
                   })
                 )
                   c.close()

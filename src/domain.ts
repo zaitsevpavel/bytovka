@@ -61,6 +61,7 @@ export type Slot = {
   frozenYield?: number
   prepYield?: number
   prepStep?: string
+  actualItems?: Ingredient[]
   served?: boolean
   sizeToMenu?: boolean
 }
@@ -365,16 +366,26 @@ export function changeWeekRecipe(
         'Эта готовка нужна для другого дня за пределами выбранной недели. Сначала перенесите связанные порции.',
       )
     }
-    for (const s of removed) invalidateBatch(h, s)
-    removeSlots(h, ids)
+    for (const s of removed) invalidateBatch(h, s, from)
+    removeSlots(h, ids, undefined, from)
     excluded.push(recipeId)
   }
   h.weekExcludedRecipes = { ...h.weekExcludedRecipes, [start]: excluded }
 }
 
-export function removeSlots(h: Home, ids: Set<string>, replacement?: Slot) {
+export function removeSlots(
+  h: Home,
+  ids: Set<string>,
+  replacement?: Slot,
+  from?: string,
+) {
   for (const root of h.slots.filter(
-    (s) => s.mode === 'Готовить' && s.sizeToMenu && !s.cooked && !ids.has(s.id),
+    (s) =>
+      s.mode === 'Готовить' &&
+      s.sizeToMenu &&
+      !s.cooked &&
+      !ids.has(s.id) &&
+      (!from || s.date >= from),
   )) {
     const released = h.slots
       .filter(
@@ -391,7 +402,12 @@ export function removeSlots(h: Home, ids: Set<string>, replacement?: Slot) {
   h.slots = h.slots.filter((s) => !ids.has(s.id))
 }
 
-export function replaceBatch(h: Home, previous: Slot, slot: Slot) {
+export function replaceBatch(
+  h: Home,
+  previous: Slot,
+  slot: Slot,
+  from?: string,
+) {
   const others = h.slots.filter(
     (s) => s.batch === previous.batch && s.id !== previous.id,
   )
@@ -423,7 +439,7 @@ export function replaceBatch(h: Home, previous: Slot, slot: Slot) {
     throw Error(
       'Для всех связанных приёмов и заморозки нужно порций: ' + needed,
     )
-  invalidateBatch(h, previous)
+  invalidateBatch(h, previous, from)
   slot.id = previous.id
   slot.batch = previous.batch
   slot.frozenYield = previousBalance.frozenTotal
@@ -445,10 +461,10 @@ export function replaceBatch(h: Home, previous: Slot, slot: Slot) {
     other.yield = slot.yield
   }
   h.slots[h.slots.findIndex((s) => s.id === previous.id)] = slot
-  invalidateBatch(h, slot)
+  invalidateBatch(h, slot, from)
 }
 
-export function invalidateBatch(h: Home, slot: Slot) {
+export function invalidateBatch(h: Home, slot: Slot, from?: string) {
   const root = h.slots.find(
     (s) => s.batch === slot.batch && s.mode === 'Готовить',
   )
@@ -459,7 +475,7 @@ export function invalidateBatch(h: Home, slot: Slot) {
   for (const date of new Set(
     h.slots.filter((s) => s.batch === slot.batch).map((s) => s.date),
   ))
-    invalidate(h, date)
+    if (!from || date >= monday(from)) invalidate(h, date)
   invalidate(h, slot.date)
 }
 
@@ -546,6 +562,7 @@ export function portionItems(slot: Slot) {
 }
 
 export function batchItems(slots: Slot[], root: Slot) {
+  if (root.cooked && root.actualItems) return root.actualItems
   const group = slots.filter((s) => s.batch === root.batch)
   const unallocated = Math.max(
     0,
@@ -755,8 +772,9 @@ export function cookBatch(
     (s) => s.batch === slot.batch && s.mode === 'Готовить',
   )
   if (!root || root.cooked) return
+  root.actualItems = batchItems(h.slots, root)
   root.cooked = true
-  for (const i of batchItems(h.slots, root)) {
+  for (const i of root.actualItems) {
     const stock = h.stock.find((s) => key(s) === key(i))
     if (stock) stock.qty = Math.max(0, stock.qty - i.qty)
   }
