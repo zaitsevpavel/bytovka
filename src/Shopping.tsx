@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   addStock,
   displayQty,
@@ -12,6 +12,19 @@ import {
 import { shopApi } from './Food'
 import type { Controls } from './types'
 import { fd, Icon } from './ui'
+import {
+  allocateProducts,
+  makeDelivery,
+  offerSize,
+  orderQuantity,
+  purchaseRows,
+  receive,
+  refreshProduct,
+  verifyQuantity,
+  type Offer,
+} from './purchase'
+import { Budget } from './Budget'
+import { CartCommand } from './CartCommand'
 const qty = (i: Ingredient) => displayQty(i.qty) + ' ' + i.unit
 function StockForm({ c, forStock }: { c: Controls; forStock: boolean }) {
   const [err, set] = useState('')
@@ -51,13 +64,92 @@ function StockForm({ c, forStock }: { c: Controls; forStock: boolean }) {
     </form>
   )
 }
-function Picker({ c, item }: { c: Controls; item: Ingredient }) {
+function Picker({
+  c,
+  item,
+  initialQuery = c.v.doc.products?.[key(item)]?.query || item.name,
+}: {
+  c: Controls
+  item: Ingredient
+  initialQuery?: string
+}) {
   const [list, set] = useState<any[]>([]),
     [msg, setMsg] = useState(''),
     [selected, choose] = useState<any>(),
     [store, setStore] = useState(c.v.doc.store || ''),
     [packs, num] = useState(1),
+    [query, setQuery] = useState(initialQuery),
+    [automatic, setAutomatic] = useState(true),
     [limit, setLimit] = useState({ step: 1, min: 1, max: 100 })
+  const previous = c.v.doc.products?.[key(item)]
+  const savedAlternatives = [
+    ...new Set([
+      ...(item.alternatives ?? []),
+      ...(previous?.alternatives ?? []),
+    ]),
+  ]
+  const [alternativeText, setAlternativeText] = useState(
+    savedAlternatives.join('\n'),
+  )
+  const alternatives = alternativeText
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 12)
+  const lookup = useRef(0)
+  const search = async (
+    target: string,
+    term: string,
+    substitutions: string[] = [],
+  ) => {
+    const request = ++lookup.current
+    set([])
+    choose(null)
+    setMsg('Ищем в магазине…')
+    try {
+      for (const q of [...new Set([term, ...substitutions])]) {
+        const result = await shopApi('products', { store: target, q })
+        if (request !== lookup.current) return
+        const offers = (result.items ?? []).filter(
+          (x: Offer) => x.available !== false,
+        )
+        if (offers.length) {
+          set(offers)
+          setQuery(q)
+          setMsg(
+            q === term
+              ? 'Выберите подходящий товар.'
+              : 'Предложена допустимая замена.',
+          )
+          return
+        }
+      }
+      setMsg('Товар не найден. Измените запрос.')
+    } catch {
+      if (request === lookup.current)
+        setMsg('Магазин не ответил. Список покупок сохранён.')
+    }
+  }
+  useEffect(() => {
+    const request = ++lookup.current
+    set([])
+    choose(null)
+    if (!/^\d{1,8}$/.test(store)) return
+    const timer = setTimeout(() => {
+      if (request === lookup.current)
+        void search(
+          store,
+          initialQuery,
+          initialQuery === item.name || initialQuery === previous?.query
+            ? savedAlternatives
+            : [],
+        )
+    }, 300)
+    return () => {
+      clearTimeout(timer)
+      ++lookup.current
+    }
+  }, [store, item, initialQuery])
   const locate = () =>
     navigator.geolocation
       ? navigator.geolocation.getCurrentPosition(
@@ -89,18 +181,13 @@ function Picker({ c, item }: { c: Controls; item: Ingredient }) {
       <form
         onSubmit={async (e) => {
           e.preventDefault()
-          const q = fd(new FormData(e.currentTarget), 'q')
-          setMsg('Ищем в магазине…')
-          choose(null)
-          try {
-            const result = await shopApi('products', { store, q })
-            set(result.items)
-            setMsg(
-              result.items.length ? '' : 'Товар не найден. Измените запрос.',
-            )
-          } catch (e) {
-            setMsg((e as Error).message)
-          }
+          void search(
+            store,
+            query.trim(),
+            query === item.name || query === previous?.query
+              ? alternatives
+              : [],
+          )
         }}
       >
         <label>
@@ -123,8 +210,31 @@ function Picker({ c, item }: { c: Controls; item: Ingredient }) {
         </button>
         <label>
           Найти товар
-          <input name="q" required defaultValue={item.name} />
+          <input
+            name="q"
+            required
+            value={query}
+            onChange={(e) => {
+              ++lookup.current
+              setQuery(e.target.value)
+              set([])
+              choose(null)
+            }}
+          />
         </label>
+        {alternatives.map((name) => (
+          <button
+            key={name}
+            type="button"
+            onClick={() => {
+              setQuery(name)
+              void search(store, name)
+            }}
+            disabled={!store}
+          >
+            Допустимая замена · {name}
+          </button>
+        ))}
         <button className="primary">Найти в Ленте</button>
       </form>
       <p aria-live="polite">{msg}</p>
@@ -133,14 +243,19 @@ function Picker({ c, item }: { c: Controls; item: Ingredient }) {
           className={'product ' + (selected?.id === x.id ? 'selected' : '')}
           key={x.id}
           onClick={async () => {
+            const request = ++lookup.current
             choose(null)
             try {
               const how = x.weighted
                 ? await shopApi('unit', { store, id: x.id })
                 : { step: 1, min: 1, max: 100 }
+              if (request !== lookup.current) return
               setLimit(how)
-              num(how.min)
-              choose(x)
+              const size = offerSize(x)
+              const canCount = !x.weighted && size?.unit === item.unit
+              setAutomatic(!!canCount)
+              num(canCount ? Math.ceil(item.qty / size.qty) : how.min)
+              choose({ ...x, size })
               setMsg('')
             } catch (e) {
               setMsg((e as Error).message)
@@ -171,6 +286,13 @@ function Picker({ c, item }: { c: Controls; item: Ingredient }) {
                   packs,
                   store,
                   weighted: selected.weighted,
+                  query,
+                  autoPacks: automatic,
+                  alternatives: [...new Set(alternatives)],
+                  packSize:
+                    !selected.weighted && selected.size?.unit === item.unit
+                      ? selected.size
+                      : undefined,
                 }
                 h.cartConfirmed = ''
                 h.cartTransferred = ''
@@ -179,6 +301,21 @@ function Picker({ c, item }: { c: Controls; item: Ingredient }) {
               c.close()
           }}
         >
+          {selected.size?.unit === item.unit && !selected.weighted && (
+            <label className="draftcheck">
+              <input
+                type="checkbox"
+                checked={automatic}
+                onChange={(e) => {
+                  setAutomatic(e.target.checked)
+                  if (e.target.checked)
+                    num(Math.ceil(item.qty / selected.size.qty))
+                }}
+              />{' '}
+              Считать упаковки по меню · {selected.size.qty} {item.unit} в
+              упаковке
+            </label>
+          )}
           <label>
             {selected.weighted
               ? 'Количество по шкале Ленты (шаг ' + limit.step + ')'
@@ -190,10 +327,20 @@ function Picker({ c, item }: { c: Controls; item: Ingredient }) {
               step={limit.step}
               required
               value={packs}
+              readOnly={automatic}
               onChange={(e) => num(Number(e.target.value))}
             />
           </label>
-          <button className="primary">Выбрать товар</button>
+          <label>
+            Допустимые замены, по одной в строке
+            <textarea
+              rows={2}
+              maxLength={700}
+              value={alternativeText}
+              onChange={(e) => setAlternativeText(e.target.value)}
+            />
+          </label>
+          <button className="primary">Запомнить выбор</button>
         </form>
       )}
     </>
@@ -206,39 +353,100 @@ export function Shopping({ c }: { c: Controls }) {
     [busy, waiting] = useState(false)
   const h = c.v.doc,
     planned = shopping(h, c.day, days),
-    pooled = new Map<string, Ingredient>()
-  for (const i of [...planned, ...h.extra.filter((x) => !x.checked)]) {
-    const k = key(i)
-    const prev = pooled.get(k)
-    pooled.set(k, { ...i, qty: (prev?.qty || 0) + i.qty })
-  }
-  const rows = [...pooled.values()],
+    rows = purchaseRows(h, planned),
     enabled = rows.filter((i) => !h.hidden.includes(key(i)))
-  const selected = enabled
-    .map((i) => h.products?.[key(i)])
-    .filter((p): p is Product => !!p)
-  const signature = JSON.stringify(
-    enabled.map((i) => [
-      key(i),
-      i.qty,
-      h.products?.[key(i)]?.id,
-      h.products?.[key(i)]?.packs,
-      h.store,
-    ]),
-  )
+  const lines = allocateProducts(h, enabled)
+  const selected = lines.map((l) => ({ ...l.product, packs: l.packs }))
+  const totalMinor =
+    enabled.length &&
+    selected.length === enabled.length &&
+    selected.every((p) => p.price != null)
+      ? selected.reduce((sum, p) => sum + p.price! * p.packs, 0)
+      : null
+  const signature = JSON.stringify([
+    c.day,
+    days,
+    h.store,
+    h.deliveries?.length ?? 0,
+    h.extra.filter((x) => !x.checked).map((x) => x.id),
+    enabled.map((i) => {
+      const p = h.products?.[key(i)]
+      return [
+        key(i),
+        i.qty,
+        p?.id,
+        p && orderQuantity(p, i),
+        p?.price,
+        p?.packSize,
+        p?.weighted,
+      ]
+    }),
+  ])
+  const live = useRef({ signature, revision: c.v.revision })
+  live.current = { signature, revision: c.v.revision }
+  const inflight = useRef(false)
+  const unchanged = () =>
+    live.current.signature === signature &&
+    live.current.revision === c.v.revision
   const cart = async () => {
+    if (
+      inflight.current ||
+      !enabled.length ||
+      selected.length !== enabled.length
+    )
+      return
+    inflight.current = true
     waiting(true)
+    setLink(undefined)
     try {
+      const offers = new Map<string, Offer>()
+      const updated = new Map<string, Product>()
       const sums = new Map<string, number>()
-      for (const p of selected) sums.set(p.id, (sums.get(p.id) || 0) + p.packs)
+      for (const { product, item, packs } of lines) {
+        let current = offers.get(product.id)
+        if (!current) {
+          const reply = await shopApi('product', {
+            store: product.store,
+            id: product.id,
+          })
+          current = reply.item ?? undefined
+          if (current) offers.set(product.id, current)
+        }
+        if (!unchanged())
+          throw Error('Список обновился. Соберите корзину заново.')
+        const next = refreshProduct(product, item, current ?? null)
+        if (
+          next.price !== product.price ||
+          next.name !== product.name ||
+          next.packSize?.qty !== product.packSize?.qty
+        )
+          updated.set(key(item), next)
+        sums.set(product.id, (sums.get(product.id) ?? 0) + packs)
+      }
+      if (updated.size) {
+        const saved = await c.save((d) => {
+          for (const [k, p] of updated) (d.products ??= {})[k] = p
+          d.cartTransferred = ''
+          d.cartConfirmed = ''
+        })
+        if (saved)
+          c.notify(
+            'Магазин изменил цену или упаковку. Проверьте обновлённый список и соберите корзину ещё раз.',
+          )
+        return
+      }
+      for (const [id, count] of sums) verifyQuantity(count, offers.get(id)!)
       const r = await shopApi('cart', {
         items: [...sums].map(([id, quantity]) => ({ id, quantity })),
       })
+      if (!unchanged())
+        throw Error('Список обновился. Соберите корзину заново.')
       setLink({ url: r.url, signature })
       c.notify('Ссылка готова. Проверьте состав в приложении магазина.')
     } catch (e) {
       c.notify((e as Error).message)
     } finally {
+      inflight.current = false
       waiting(false)
     }
   }
@@ -267,31 +475,88 @@ export function Shopping({ c }: { c: Controls }) {
         ))}
       </div>
       {tab === 'Запасы' ? (
-        <div className="card">
-          {h.stock.length ? (
-            h.stock.map((i) => (
-              <article className="row" key={key(i)}>
-                <div className="flex">
-                  <strong>{i.name}</strong>
-                  <p>{qty(i)}</p>
-                </div>
-                <button
-                  onClick={() =>
-                    c.save((d) => {
-                      d.stock = d.stock.filter((s) => key(s) !== key(i))
-                    })
-                  }
-                >
-                  Закончилось
-                </button>
-              </article>
-            ))
-          ) : (
-            <p className="empty">
-              Что уже есть дома? Добавьте остатки, чтобы учесть их в закупке.
-            </p>
-          )}
-        </div>
+        <>
+          <div className="card">
+            {h.stock.length ? (
+              h.stock.map((i) => (
+                <article className="row" key={key(i)}>
+                  <div className="flex">
+                    <strong>{i.name}</strong>
+                    <p>{qty(i)}</p>
+                  </div>
+                  <button
+                    onClick={() =>
+                      c.save((d) => {
+                        d.stock = d.stock.filter((s) => key(s) !== key(i))
+                      })
+                    }
+                  >
+                    Закончилось
+                  </button>
+                </article>
+              ))
+            ) : (
+              <p className="empty">
+                Что уже есть дома? Добавьте остатки, чтобы учесть их в закупке.
+              </p>
+            )}
+          </div>
+          {h.deliveries
+            ?.filter((d) =>
+              d.items.some((i) => !i.closed && i.received < i.qty),
+            )
+            .map((d) => (
+              <section className="card store" key={d.id}>
+                <h3>Принять доставку</h3>
+                {d.items
+                  .filter((i) => !i.closed && i.received < i.qty)
+                  .map((i) => (
+                    <form
+                      key={key(i)}
+                      onSubmit={async (e) => {
+                        e.preventDefault()
+                        const amount = Number(
+                          new FormData(e.currentTarget).get('received'),
+                        )
+                        await c.save((home) =>
+                          receive(home, d.id, key(i), amount, i.received),
+                        )
+                      }}
+                    >
+                      <label>
+                        {i.name} · {i.estimated ? 'по списку' : 'ожидается'}{' '}
+                        {displayQty(i.qty - i.received)} {i.unit}
+                        {i.estimated && ' · укажите фактическое количество'}
+                        <input
+                          key={i.received}
+                          name="received"
+                          type="number"
+                          step="any"
+                          min="0.0001"
+                          max={i.estimated ? undefined : i.qty - i.received}
+                          defaultValue={i.qty - i.received}
+                          required
+                        />
+                      </label>
+                      <button>Принять в запасы</button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          c.save((home) => {
+                            const row = home.deliveries
+                              ?.find((x) => x.id === d.id)
+                              ?.items.find((x) => key(x) === key(i))
+                            if (row) row.closed = true
+                          })
+                        }
+                      >
+                        Остальное не привезли
+                      </button>
+                    </form>
+                  ))}
+              </section>
+            ))}
+        </>
       ) : (
         <>
           <div className="sectionhead">
@@ -351,8 +616,16 @@ export function Shopping({ c }: { c: Controls }) {
                       )}
                       {p && (
                         <small>
-                          {p.name} · {p.packs}{' '}
+                          {p.name} ·{' '}
+                          {lines.find((l) => key(l.item) === k)?.packs ??
+                            orderQuantity(p, i)}{' '}
                           {p.weighted ? 'ед. магазина' : 'уп.'}
+                          {p.packSize &&
+                            ' · ' +
+                              displayQty(p.packSize.qty) +
+                              ' ' +
+                              p.packSize.unit +
+                              ' в упаковке'}
                         </small>
                       )}
                     </div>
@@ -376,6 +649,13 @@ export function Shopping({ c }: { c: Controls }) {
           </div>
           <div className="card store">
             <h3>Лента</h3>
+            {(h.deliveries ?? []).some((d) =>
+              d.items.some((i) => !i.closed && i.received < i.qty),
+            ) && (
+              <button onClick={() => set('Запасы')}>
+                К ожидаемой доставке
+              </button>
+            )}
             <p>
               {selected.length} из {enabled.length} позиций подобрано
               {selected.length
@@ -400,7 +680,6 @@ export function Shopping({ c }: { c: Controls }) {
                 onClick={() =>
                   c.save((d) => {
                     d.cartTransferred = signature
-                    d.cartConfirmed = ''
                   })
                 }
               >
@@ -426,6 +705,7 @@ export function Shopping({ c }: { c: Controls }) {
                 onClick={() =>
                   c.save((d) => {
                     d.cartConfirmed = signature
+                    makeDelivery(d, signature, enabled)
                   })
                 }
               >
@@ -435,6 +715,18 @@ export function Shopping({ c }: { c: Controls }) {
               </button>
             )}
           </div>
+          <CartCommand
+            c={c}
+            items={enabled}
+            signature={signature}
+            onPick={(item, query) =>
+              c.show(
+                'Подбор замены',
+                <Picker c={c} item={item} initialQuery={query} />,
+              )
+            }
+          />
+          <Budget c={c} totalMinor={totalMinor} />
           <div className="card store">
             <h3>Лавка</h3>
             <div className="actions">

@@ -1,14 +1,24 @@
 import { useState } from 'react'
 import {
+  availableRecipes,
+  batchBalance,
+  batchItems,
+  changeWeekRecipe,
   cookBatch,
+  finishServing,
+  setFreezer,
   displayQty,
   id,
   ingredients,
-  invalidate,
+  invalidateBatch,
+  key,
+  portionItems,
   meals,
   monday,
   newSlot,
   recipeMeals,
+  removeSlots,
+  replaceBatch,
   suggestMenu,
   plus,
   type Meal,
@@ -18,6 +28,9 @@ import {
 import { Icon, fd, pretty } from './ui'
 import type { Controls } from './types'
 import { db } from './backend'
+import { PresetLibrary, usePersonal } from './PersonalSettings'
+import { adaptDairy } from './diet'
+import { AssistantFood } from './AssistantFood'
 export async function shopApi(action: string, data: Record<string, unknown>) {
   const { data: result, error } = await db.functions.invoke(
     'household-catalog',
@@ -41,11 +54,26 @@ function RecipeEditor({ c, recipe }: { c: Controls; recipe?: Recipe }) {
             id: recipe?.id || id(),
             title: fd(f, 'title'),
             servings: Number(f.get('portions')),
-            items: ingredients(fd(f, 'items')),
+            items: [
+              ...ingredients(fd(f, 'items')),
+              ...ingredients(fd(f, 'optional')).map((i) => ({
+                ...i,
+                optional: true,
+              })),
+            ],
+            frequency: f.has('rare') ? 'редко' : undefined,
+            fresh: f.has('fresh'),
             steps: fd(f, 'steps'),
             source: recipe?.source,
             meals: f.getAll('meals').map(String) as Meal[],
           }
+          for (const item of r.items) {
+            const previous = recipe?.items.find((i) => key(i) === key(item))
+            if (previous?.alternatives)
+              item.alternatives = previous.alternatives
+          }
+          if (new Set(r.items.map(key)).size !== r.items.length)
+            throw Error('Объедините повторяющийся ингредиент в одну строку.')
           if (!r.items.length) throw Error('Добавьте хотя бы один ингредиент.')
           if (
             await c.save((h) => {
@@ -88,9 +116,34 @@ function RecipeEditor({ c, recipe }: { c: Controls; recipe?: Recipe }) {
           rows={4}
           placeholder={'Рис 300 г\nЯйца 2 шт'}
           defaultValue={recipe?.items
+            .filter((i) => !i.optional)
             .map((i) => i.name + ' ' + i.qty + ' ' + i.unit)
             .join('\n')}
         />
+      </label>
+      <label>
+        Добавки по желанию
+        <textarea
+          name="optional"
+          rows={2}
+          placeholder="Продукт, количество и единица"
+          defaultValue={recipe?.items
+            .filter((i) => i.optional)
+            .map((i) => i.name + ' ' + i.qty + ' ' + i.unit)
+            .join('\n')}
+        />
+      </label>
+      <label className="draftcheck">
+        <input
+          type="checkbox"
+          name="rare"
+          defaultChecked={recipe?.frequency === 'редко'}
+        />{' '}
+        Предлагать реже
+      </label>
+      <label className="draftcheck">
+        <input type="checkbox" name="fresh" defaultChecked={recipe?.fresh} />{' '}
+        Готовить только на один приём
       </label>
       <fieldset>
         <legend>Предлагать на</legend>
@@ -129,77 +182,116 @@ function SlotEditor({
   known?: Recipe
   existing?: Slot
 }) {
-  const h = c.v.doc,
-    [source, setSource] = useState('new'),
-    [err, fail] = useState('')
-  const batches = h.slots.filter(
-    (s) => s.mode === 'Готовить' && s.id !== existing?.id,
+  const h = c.v.doc
+  const { profile, error } = usePersonal(c)
+  const [day, setDay] = useState(existing?.date || date)
+  const [source, setSource] = useState(
+    existing?.mode === 'Доготовить заготовку'
+      ? 'prep'
+      : existing?.mode === 'Из морозилки'
+        ? 'frozen'
+        : existing?.mode === 'Разогреть'
+          ? 'left'
+          : 'new',
   )
+  const [recipeId, chooseRecipe] = useState(
+    known?.id || existing?.recipe.id || '',
+  )
+  const [batchId, chooseBatch] = useState(existing?.batch || '')
+  const [err, fail] = useState('')
+  const recipes = availableRecipes(h, day || date)
+  const original = recipes.find((r) => r.id === recipeId) ?? recipes[0]
+  const recipe =
+    original && profile ? adaptDairy(original, profile.lactoseFree) : undefined
+  const batches = h.slots.filter((s) => {
+    if (s.mode !== 'Готовить' || s.id === existing?.id || s.date > day)
+      return false
+    const left = batchBalance(h.slots, s, existing?.id)
+    return (
+      (source === 'prep'
+        ? left.prep
+        : source === 'frozen'
+          ? left.frozen
+          : left.fresh) > 0
+    )
+  })
+  const batch = batches.find((s) => s.batch === batchId) || batches[0]
+  const related =
+    existing?.mode === 'Готовить'
+      ? h.slots.filter(
+          (s) => s.batch === existing.batch && s.id !== existing.id,
+        )
+      : []
+  const shown = source === 'new' ? recipe : batch?.recipe
+  const people = c.v.members.length || 1
+  const editableItems = source === 'new' || !batch?.cooked
   return (
     <form
       onSubmit={async (e) => {
         e.preventDefault()
         const f = new FormData(e.currentTarget)
-        const day = fd(f, 'date'),
-          meal = fd(f, 'meal') as Meal,
-          portions = Number(f.get('servings'))
+        const meal = fd(f, 'meal') as Meal
+        const servings = Number(f.get('servings'))
+        const cook = people === 1 ? c.v.me : fd(f, 'cook')
+        if (!shown) return
         let slot: Slot
-        if (source === 'new') {
-          const r = h.recipes.find((r) => r.id === fd(f, 'recipe'))
-          if (!r) {
-            fail('Сначала добавьте рецепт в библиотеку.')
-            return
-          }
-          slot = newSlot(day, meal, r, portions, fd(f, 'cook'))
+        if (source === 'new' && recipe) {
+          slot = newSlot(day, meal, recipe, servings, cook)
           slot.yield = Number(f.get('yield'))
-          if (slot.yield < portions) {
-            fail('Порций для готовки должно хватать на этот приём пищи.')
-            return
-          }
-        } else {
-          const batch = batches.find((s) => s.batch === fd(f, 'batch'))
-          if (!batch || batch.date > day) {
-            fail('Выберите партию, приготовленную к этому дню.')
-            return
-          }
-          const used = h.slots
-            .filter((s) => s.batch === batch.batch && s.id !== existing?.id)
-            .reduce((sum, s) => sum + s.servings, 0)
-          if (used + portions > batch.yield) {
-            fail(
-              'В этой партии осталось ' +
-                Math.max(0, batch.yield - used) +
-                ' порц.',
+          if (slot.yield < servings)
+            return fail(
+              'Приготовьте не меньше порций, чем запланировано на этот приём.',
             )
-            return
-          }
+        } else {
+          if (!batch) return fail('Выберите готовую партию.')
+          const balance = batchBalance(h.slots, batch, existing?.id)
+          const left =
+            source === 'prep'
+              ? balance.prep
+              : source === 'frozen'
+                ? balance.frozen
+                : balance.fresh
+          if (servings > left) return fail('Доступно порций: ' + left)
           slot = {
             ...batch,
             id: id(),
             date: day,
             meal,
-            servings: portions,
-            mode: source === 'frozen' ? 'Из морозилки' : 'Разогреть',
-            cook: fd(f, 'cook'),
+            servings,
+            served: false,
+            mode:
+              source === 'prep'
+                ? 'Доготовить заготовку'
+                : source === 'frozen'
+                  ? 'Из морозилки'
+                  : 'Разогреть',
+            cook,
           }
         }
-        if (
-          existing?.mode === 'Готовить' &&
-          h.slots.some(
-            (s) => s.batch === existing.batch && s.id !== existing.id,
-          )
-        ) {
-          fail('Сначала перенесите связанные приёмы пищи на другую партию.')
-          return
+        if (editableItems) {
+          const included = f.getAll('item').map(String)
+          if (!included.length) return fail('Оставьте хотя бы один ингредиент.')
+          slot.omitted = shown.items
+            .map(key)
+            .filter((k) => !included.includes(k))
         }
+        if (existing?.mode === 'Готовить' && existing.cooked)
+          return fail('Партия уже приготовлена.')
         if (
           await c.save((d) => {
+            if (
+              existing?.mode === 'Готовить' &&
+              (related.length || existing.frozenYield || existing.prepYield)
+            ) {
+              replaceBatch(d, existing, slot)
+              return
+            }
             if (existing) {
-              d.slots = d.slots.filter((s) => s.id !== existing.id)
-              invalidate(d, existing.date)
+              invalidateBatch(d, existing)
+              removeSlots(d, new Set([existing.id]), slot)
             }
             d.slots.push(slot)
-            invalidate(d, day)
+            invalidateBatch(d, slot)
           })
         )
           c.close()
@@ -209,15 +301,21 @@ function SlotEditor({
         <label>
           День
           <input
-            name="date"
             type="date"
+            name="date"
             required
-            defaultValue={existing?.date || date}
+            value={day}
+            onChange={(e) => setDay(e.target.value)}
           />
         </label>
         <label>
           Приём пищи
-          <select name="meal" defaultValue={existing?.meal || 'Ужин'}>
+          <select
+            name="meal"
+            defaultValue={
+              existing?.meal || (known && recipeMeals(known)[0]) || 'Ужин'
+            }
+          >
             {meals.map((m) => (
               <option key={m}>{m}</option>
             ))}
@@ -229,18 +327,19 @@ function SlotEditor({
         <select value={source} onChange={(e) => setSource(e.target.value)}>
           <option value="new">Приготовить</option>
           <option value="left">Разогреть порции</option>
-          <option value="frozen">Достать из морозилки</option>
+          <option value="frozen">Разогреть замороженную порцию</option>
+          <option value="prep">Доготовить замороженную заготовку</option>
         </select>
       </label>
       {source === 'new' ? (
         <label>
           Рецепт
           <select
-            name="recipe"
             required
-            defaultValue={known?.id || existing?.recipe.id}
+            value={original?.id || ''}
+            onChange={(e) => chooseRecipe(e.target.value)}
           >
-            {h.recipes.map((r) => (
+            {recipes.map((r) => (
               <option key={r.id} value={r.id}>
                 {r.title}
               </option>
@@ -249,54 +348,151 @@ function SlotEditor({
         </label>
       ) : (
         <label>
-          Готовая партия
-          <select name="batch" required>
+          Партия
+          <select
+            required
+            value={batch?.batch || ''}
+            onChange={(e) => chooseBatch(e.target.value)}
+          >
             {batches.map((s) => (
-              <option value={s.batch} key={s.id}>
+              <option key={s.id} value={s.batch}>
                 {s.recipe.title} · {pretty(s.date)}
               </option>
             ))}
           </select>
         </label>
       )}
+      {source === 'prep' && batch && <p>Оставшийся шаг · {batch.prepStep}</p>}
+      {!shown && (
+        <p role="status">
+          {source === 'new'
+            ? error ||
+              (profile
+                ? 'Добавьте подходящие рецепты в библиотеку и включите их на эту неделю.'
+                : 'Загружаем настройки…')
+            : 'На выбранный день нет свободных порций.'}
+        </p>
+      )}
       <div className="fields">
         <label>
-          Съедим порций
+          Порций на этот приём
           <input
-            name="servings"
             type="number"
+            name="servings"
             min="1"
             max="100"
             required
-            defaultValue={existing?.servings || 2}
+            defaultValue={existing?.servings ?? people}
           />
         </label>
-        {source === 'new' && (
+        {source === 'new' && recipe && (
           <label>
-            Приготовим всего
+            Приготовить всего
             <input
+              key={recipe?.id}
+              type="number"
               name="yield"
               min="1"
               max="100"
-              type="number"
               required
-              defaultValue={existing?.yield || known?.servings || 2}
+              defaultValue={
+                existing?.yield ??
+                (recipe?.fresh
+                  ? people
+                  : Math.max(people, recipe?.servings ?? 1))
+              }
             />
           </label>
         )}
       </div>
-      <label>
-        Кто отвечает
-        <select name="cook" defaultValue={existing?.cook || c.v.me}>
-          {c.v.members.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      {shown && editableItems && (
+        <IngredientChoices
+          key={source + shown.id + (batch?.id ?? '') + profile?.lactoseFree}
+          recipe={shown}
+          omitted={
+            existing?.recipe.id === shown.id
+              ? existing.omitted
+              : source === 'new'
+                ? shown.items.filter((i) => i.optional).map(key)
+                : batch?.omitted
+          }
+        />
+      )}
+      {people > 1 && (
+        <label>
+          Кто отвечает
+          <select name="cook" defaultValue={existing?.cook || c.v.me}>
+            {c.v.members.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {!!related.length && (
+        <p>
+          Замена готовки обновит все связанные приёмы этой партии (
+          {related.length}). Затем утвердите изменённые недели.
+        </p>
+      )}
       {err && <p role="alert">{err}</p>}
-      <button className="primary">Сохранить в меню</button>
+      <button className="primary" disabled={!shown}>
+        Сохранить в меню
+      </button>
+    </form>
+  )
+}
+function IngredientChoices({
+  recipe,
+  omitted = [],
+}: {
+  recipe: Recipe
+  omitted?: string[]
+}) {
+  return (
+    <fieldset>
+      <legend>Состав на этот день</legend>
+      {recipe.items.map((i) => (
+        <label key={key(i)} className="draftcheck">
+          <input
+            type="checkbox"
+            name="item"
+            value={key(i)}
+            defaultChecked={!omitted.includes(key(i))}
+          />
+          {i.name}
+          {i.optional ? ' · по желанию' : ''}
+        </label>
+      ))}
+    </fieldset>
+  )
+}
+function Composition({ c, slot }: { c: Controls; slot: Slot }) {
+  const [error, fail] = useState('')
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault()
+        const included = new FormData(e.currentTarget)
+          .getAll('item')
+          .map(String)
+        if (!included.length) return fail('Оставьте хотя бы один ингредиент.')
+        if (
+          await c.save((h) => {
+            const row = h.slots.find((s) => s.id === slot.id)!
+            row.omitted = row.recipe.items
+              .map(key)
+              .filter((k) => !included.includes(k))
+            invalidateBatch(h, row)
+          })
+        )
+          c.close()
+      }}
+    >
+      <IngredientChoices recipe={slot.recipe} omitted={slot.omitted} />
+      {error && <p role="alert">{error}</p>}
+      <button className="primary">Сохранить состав</button>
     </form>
   )
 }
@@ -311,26 +507,60 @@ function RecipeView({
   date: string
   slot?: Slot
 }) {
-  const owner = c.v.members.find((m) => m.id === slot?.cook)?.name
+  const h = c.v.doc
+  const [freezerError, failFreezer] = useState('')
+  const root =
+    slot && h.slots.find((s) => s.batch === slot.batch && s.mode === 'Готовить')
+  const owner =
+    c.v.members.length > 1 && c.v.members.find((m) => m.id === slot?.cook)?.name
+  const items = slot ? portionItems(slot) : r.items
+  const balance = root && batchBalance(h.slots, root)
+  const week = monday(date)
+  const excluded = h.excludedRecipes?.includes(r.id) ?? false
   return (
     <>
       <p className="byline">
         {slot
-          ? slot.meal + ' · ' + owner + ' · ' + slot.mode
+          ? [slot.meal, owner, slot.mode, slot.servings + ' порц.']
+              .filter(Boolean)
+              .join(' · ')
           : r.servings + ' порц.'}
       </p>
-      <h3>Ингредиенты</h3>
+      <h3>{slot ? 'На этот приём пищи' : 'Ингредиенты'}</h3>
       <ul className="ingredient">
-        {r.items.map((i, n) => (
+        {items.map((i, n) => (
           <li key={n}>
-            <span>{i.name}</span>
+            <span>
+              {i.name}
+              {!slot && i.optional ? ' · по желанию' : ''}
+            </span>
             <strong>
-              {displayQty(i.qty * (slot ? slot.yield / r.servings : 1))}{' '}
-              {i.unit}
+              {displayQty(i.qty)} {i.unit}
             </strong>
           </li>
         ))}
       </ul>
+      {slot?.mode === 'Готовить' && slot.yield !== slot.servings && (
+        <details>
+          <summary>На всю готовку · {slot.yield} порц.</summary>
+          <ul className="ingredient">
+            {batchItems(h.slots, slot).map((i, n) => (
+              <li key={n}>
+                <span>{i.name}</span>
+                <strong>
+                  {displayQty(i.qty)} {i.unit}
+                </strong>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {slot?.mode === 'Доготовить заготовку' && (
+        <>
+          <h3>После размораживания</h3>
+          <p>{slot.prepStep}</p>
+        </>
+      )}
       <h3>Как готовить</h3>
       <p className="prose">{r.steps || 'Шаги пока не добавлены.'}</p>
       {r.source && (
@@ -341,6 +571,111 @@ function RecipeView({
       <div className="stack">
         {slot ? (
           <>
+            {!root?.cooked && (
+              <button
+                onClick={() =>
+                  c.show(
+                    'Состав на этот день',
+                    <Composition c={c} slot={slot} />,
+                  )
+                }
+              >
+                Изменить состав на этот день
+              </button>
+            )}
+            {slot.mode === 'Готовить' && balance && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault()
+                  const f = new FormData(e.currentTarget)
+                  const ready = Number(f.get('frozen')),
+                    prep = Number(f.get('prep'))
+                  if (ready + prep > slot.yield - balance.freshUsed) {
+                    failFreezer(
+                      'На заморозку осталось порций: ' +
+                        (slot.yield - balance.freshUsed),
+                    )
+                    return
+                  }
+                  if (prep > 0 && !fd(f, 'prepStep')) {
+                    failFreezer(
+                      'Укажите, как доготовить замороженную заготовку.',
+                    )
+                    return
+                  }
+                  if (
+                    await c.save((d) => {
+                      const batch = d.slots.find((s) => s.id === slot.id)!
+                      setFreezer(
+                        d,
+                        batch,
+                        ready,
+                        prep,
+                        fd(f, 'prepStep'),
+                        c.day,
+                      )
+                    })
+                  )
+                    c.close()
+                }}
+              >
+                <p>
+                  Свободные порции · {balance.fresh} для разогрева,{' '}
+                  {balance.frozen} готовых замороженных и {balance.prep}{' '}
+                  заготовок
+                </p>
+                {slot.yield > balance.freshUsed && (
+                  <fieldset>
+                    <legend>Оставить в морозилке</legend>
+                    <label>
+                      Готовых порций для разогрева
+                      <input
+                        type="number"
+                        min={balance.frozenUsed}
+                        max={slot.yield - balance.freshUsed}
+                        defaultValue={balance.frozenTotal}
+                        name="frozen"
+                        required
+                      />
+                    </label>
+                    <label>
+                      Порций полуфабриката
+                      <input
+                        type="number"
+                        min={balance.prepUsed}
+                        max={slot.yield - balance.freshUsed}
+                        defaultValue={balance.prepTotal}
+                        name="prep"
+                        required
+                      />
+                    </label>
+                    <label>
+                      Как доготовить полуфабрикат
+                      <textarea
+                        name="prepStep"
+                        rows={2}
+                        maxLength={500}
+                        defaultValue={slot.prepStep || ''}
+                      />
+                    </label>
+                    {freezerError && <p role="alert">{freezerError}</p>}
+                    <button>Сохранить порции</button>
+                  </fieldset>
+                )}
+              </form>
+            )}
+            {slot.mode !== 'Готовить' && !slot.served && root?.cooked && (
+              <button
+                className="primary"
+                onClick={async () => {
+                  if (await c.save((h) => finishServing(h, slot.id))) c.close()
+                }}
+              >
+                {slot.mode === 'Доготовить заготовку'
+                  ? 'Заготовка доготовлена'
+                  : 'Порции поданы'}
+              </button>
+            )}
             {slot.mode === 'Готовить' && !slot.cooked && (
               <button
                 className="primary"
@@ -363,6 +698,7 @@ function RecipeView({
               </button>
             )}
             <button
+              disabled={slot.mode === 'Готовить' ? slot.cooked : slot.served}
               onClick={() =>
                 c.show(
                   'Заменить в меню',
@@ -373,6 +709,7 @@ function RecipeView({
               Заменить в меню
             </button>
             <button
+              disabled={slot.mode === 'Готовить' ? slot.cooked : slot.served}
               onClick={async () => {
                 if (
                   slot.mode === 'Готовить' &&
@@ -387,8 +724,8 @@ function RecipeView({
                 }
                 if (
                   await c.save((h) => {
-                    h.slots = h.slots.filter((s) => s.id !== slot.id)
-                    invalidate(h, date)
+                    invalidateBatch(h, slot)
+                    removeSlots(h, new Set([slot.id]))
                   })
                 )
                   c.close()
@@ -401,6 +738,9 @@ function RecipeView({
           <>
             <button
               className="primary"
+              disabled={
+                !availableRecipes(h, week).some((item) => item.id === r.id)
+              }
               onClick={() =>
                 c.show(
                   'Добавить в меню',
@@ -410,6 +750,24 @@ function RecipeView({
             >
               В меню
             </button>
+            <button
+              onClick={async () => {
+                if (
+                  await c.save((d) => {
+                    const ids =
+                      d.excludedRecipes?.filter((id) => id !== r.id) ?? []
+                    d.excludedRecipes = excluded ? ids : [...ids, r.id]
+                  })
+                )
+                  c.close()
+              }}
+            >
+              {excluded ? 'Вернуть в рацион' : 'Исключить из рациона'}
+            </button>
+            <small>
+              Выбор рациона действует при составлении новых меню.
+              Запланированные блюда можно менять по неделям.
+            </small>
             <button
               onClick={() =>
                 c.show('Изменить рецепт', <RecipeEditor c={c} recipe={r} />)
@@ -436,6 +794,7 @@ function RecipeView({
   )
 }
 function ExternalRecipes({ c }: { c: Controls }) {
+  const { profile, error } = usePersonal(c)
   const [results, setResults] = useState<any[]>([]),
     [msg, setMsg] = useState('')
   return (
@@ -446,7 +805,10 @@ function ExternalRecipes({ c }: { c: Controls }) {
           const q = fd(new FormData(e.currentTarget), 'q')
           setMsg('Ищем рецепты…')
           try {
-            const r = await shopApi('recipes', { q })
+            const r = await shopApi('recipes', {
+              q,
+              lactoseFree: profile?.lactoseFree === true,
+            })
             setResults(r.items)
             setMsg(r.items.length ? '' : 'Ничего не найдено.')
           } catch (e) {
@@ -456,9 +818,10 @@ function ExternalRecipes({ c }: { c: Controls }) {
       >
         <label>
           Поиск во ВкусВилле
-          <input name="q" required placeholder="Гречка, индейка, завтрак…" />
+          <input name="q" required placeholder="Блюдо или ингредиент" />
         </label>
-        <button>Искать</button>
+        <button disabled={!profile}>Искать</button>
+        {error && <p role="alert">{error}</p>}
       </form>
       <p aria-live="polite">{msg}</p>
       {results.map((x) => (
@@ -521,6 +884,7 @@ function ExternalRecipes({ c }: { c: Controls }) {
   )
 }
 function WeekDraft({ c, week }: { c: Controls; week: string }) {
+  const { profile, error: profileError } = usePersonal(c)
   const [error, setError] = useState('')
   const h = c.v.doc
   return (
@@ -534,7 +898,7 @@ function WeekDraft({ c, week }: { c: Controls; week: string }) {
           return
         }
         const available = selected.filter((meal) =>
-          h.recipes.some((r) => recipeMeals(r).includes(meal)),
+          availableRecipes(h, week).some((r) => recipeMeals(r).includes(meal)),
         )
         if (available.length < selected.length) {
           setError(
@@ -553,6 +917,8 @@ function WeekDraft({ c, week }: { c: Controls; week: string }) {
               selected,
               c.v.members.map((p) => p.id),
               Number(f.get('portions')),
+              Number(f.get('batchDays')),
+              (r) => adaptDairy(r, profile!.lactoseFree),
             )
           })
         ) {
@@ -578,7 +944,7 @@ function WeekDraft({ c, week }: { c: Controls; week: string }) {
               type="checkbox"
               name="meal"
               value={meal}
-              defaultChecked={meal !== 'Перекус'}
+              defaultChecked={['Завтрак', 'Обед', 'Ужин'].includes(meal)}
             />{' '}
             {meal}
           </label>
@@ -592,11 +958,69 @@ function WeekDraft({ c, week }: { c: Controls; week: string }) {
           min="1"
           max="30"
           required
-          defaultValue={c.v.members.length || 2}
+          defaultValue={c.v.members.length || 1}
         />
       </label>
+      <label>
+        На сколько дней готовить обеды и ужины
+        <select name="batchDays" defaultValue="3">
+          <option value="1">На один день</option>
+          <option value="2">На два дня</option>
+          <option value="3">На три дня</option>
+        </select>
+      </label>
+      {profileError && <p role="alert">{profileError}</p>}
       {error && <p role="alert">{error}</p>}
-      <button className="primary">Предложить меню</button>
+      <button className="primary" disabled={!profile}>
+        Предложить меню
+      </button>
+    </form>
+  )
+}
+function WeekRecipes({ c, week }: { c: Controls; week: string }) {
+  const h = c.v.doc
+  const eligible = h.recipes
+  const excluded = h.weekExcludedRecipes?.[week] ?? []
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault()
+        const picks = new Set(
+          new FormData(e.currentTarget).getAll('recipe').map(String),
+        )
+        if (
+          await c.save((d) => {
+            for (const recipe of eligible) {
+              const omit = !picks.has(recipe.id)
+              if (excluded.includes(recipe.id) !== omit)
+                changeWeekRecipe(d, week, recipe.id, omit, c.day)
+            }
+          })
+        )
+          c.close()
+      }}
+    >
+      <p>
+        {pretty(week)} — {pretty(plus(week, 6))}. Снятие отметки освободит
+        будущие приёмы этой недели. Завершённые готовки и поданные порции
+        сохранятся.
+      </p>
+      <fieldset>
+        <legend>Блюда в меню недели</legend>
+        {eligible.map((r) => (
+          <label className="draftcheck" key={r.id}>
+            <input
+              type="checkbox"
+              name="recipe"
+              value={r.id}
+              defaultChecked={!excluded.includes(r.id)}
+            />{' '}
+            {r.title}
+            {h.excludedRecipes?.includes(r.id) ? ' · вне рациона' : ''}
+          </label>
+        ))}
+      </fieldset>
+      <button className="primary">Сохранить выбор</button>
     </form>
   )
 }
@@ -657,6 +1081,14 @@ export function Food({ c }: { c: Controls }) {
             <button
               disabled={plus(week, 6) < c.day}
               onClick={() =>
+                c.show('Блюда на неделю', <WeekRecipes c={c} week={week} />)
+              }
+            >
+              Блюда недели
+            </button>
+            <button
+              disabled={plus(week, 6) < c.day}
+              onClick={() =>
                 c.show('Черновик на неделю', <WeekDraft c={c} week={week} />)
               }
             >
@@ -707,8 +1139,10 @@ export function Food({ c }: { c: Controls }) {
                       <span className="minilabel">{s.meal}</span>
                       <strong>{s.recipe.title}</strong>
                       <small>
-                        {s.cooked ? 'Приготовлено' : s.mode} · {s.servings}{' '}
-                        порц.
+                        {(s.mode === 'Готовить' ? s.cooked : s.served)
+                          ? 'Приготовлено'
+                          : s.mode}{' '}
+                        · {s.servings} порц.
                       </small>
                     </button>
                   ))}
@@ -726,6 +1160,28 @@ export function Food({ c }: { c: Controls }) {
         </>
       ) : (
         <>
+          <PresetLibrary c={c} />
+          {!c.demo && (
+            <button
+              className="wide"
+              onClick={() =>
+                c.show(
+                  'Кухонный помощник',
+                  <AssistantFood
+                    c={c}
+                    edit={(r) =>
+                      c.show(
+                        'Проверить рецепт',
+                        <RecipeEditor c={c} recipe={r} />,
+                      )
+                    }
+                  />,
+                )
+              }
+            >
+              Кухонный помощник
+            </button>
+          )}
           {!c.demo && (
             <button
               className="wide"
@@ -742,12 +1198,23 @@ export function Food({ c }: { c: Controls }) {
                 className="menurow"
                 key={r.id}
                 onClick={() =>
-                  c.show(r.title, <RecipeView c={c} r={r} date={c.day} />)
+                  c.show(
+                    r.title,
+                    <RecipeView
+                      c={c}
+                      r={r}
+                      date={week === monday(c.day) ? c.day : week}
+                    />,
+                  )
                 }
               >
                 <Icon name="book" />
                 <strong>{r.title}</strong>
-                <small>{r.servings} порц.</small>
+                <small>
+                  {h.excludedRecipes?.includes(r.id)
+                    ? 'Вне рациона'
+                    : r.servings + ' порц.'}
+                </small>
               </button>
             ))}
           </div>

@@ -2,6 +2,9 @@ import { useState } from 'react'
 import { rpc } from './backend'
 import type { Controls } from './types'
 import { fd } from './ui'
+import { AccessSettings } from './AccessSettings'
+import { BackupSettings } from './BackupSettings'
+import { PersonalSettings } from './PersonalSettings'
 import { vapidPublic } from './vapidPublic'
 function bytes(input: string) {
   const normal = input.replaceAll('-', '+').replaceAll('_', '/')
@@ -11,8 +14,7 @@ function bytes(input: string) {
   )
 }
 export function Settings({ c, leave }: { c: Controls; leave: () => void }) {
-  const [invite, showInvite] = useState(''),
-    [msg, set] = useState(''),
+  const [msg, set] = useState(''),
     [working, wait] = useState(false)
   const push = async () => {
     if (
@@ -64,52 +66,14 @@ export function Settings({ c, leave }: { c: Controls; leave: () => void }) {
   }
   return (
     <>
+      <PersonalSettings c={c} />
       <h3>Участники</h3>
       <p>
         {c.v.members
           .map((m) => m.name + (m.id === c.v.me ? ' (вы)' : ''))
           .join(' · ')}
       </p>
-      {!c.demo && (
-        <div className="stack">
-          <button
-            onClick={async () => {
-              try {
-                const code = await rpc<string>('invite')
-                showInvite(
-                  location.origin + location.pathname + '#invite=' + code,
-                )
-              } catch {
-                set('Не удалось получить приглашение.')
-              }
-            }}
-          >
-            Пригласить участника
-          </button>
-          {invite && (
-            <>
-              <label>
-                Одноразовая ссылка на 3 дня
-                <input
-                  readOnly
-                  value={invite}
-                  onFocus={(e) => e.currentTarget.select()}
-                />
-              </label>
-              <button
-                onClick={() =>
-                  navigator.clipboard
-                    .writeText(invite)
-                    .then(() => set('Ссылка скопирована'))
-                    .catch(() => set('Выделите и скопируйте ссылку выше.'))
-                }
-              >
-                Скопировать приглашение
-              </button>
-            </>
-          )}
-        </div>
-      )}
+      {!c.demo && <AccessSettings />}
       <form
         onSubmit={async (e) => {
           e.preventDefault()
@@ -132,7 +96,7 @@ export function Settings({ c, leave }: { c: Controls; leave: () => void }) {
               h.tz = tz
               h.quietStart = start
               h.quietEnd = end
-              h.weightBias = Number(f.get('bias'))
+              if (f.has('bias')) h.weightBias = Number(f.get('bias'))
             })
           )
             c.close()
@@ -166,14 +130,16 @@ export function Settings({ c, leave }: { c: Controls; leave: () => void }) {
             />
           </label>
         </div>
-        <label>
-          Распределение нагрузки
-          <select name="bias" defaultValue={c.v.doc.weightBias ?? 1}>
-            <option value="1">Баллы и число дел</option>
-            <option value="3">Больше учитывать вес</option>
-            <option value="0">Только число дел</option>
-          </select>
-        </label>
+        {c.v.members.length > 1 && (
+          <label>
+            Распределение нагрузки
+            <select name="bias" defaultValue={c.v.doc.weightBias ?? 1}>
+              <option value="1">Баллы и число дел</option>
+              <option value="3">Больше учитывать вес</option>
+              <option value="0">Только число дел</option>
+            </select>
+          </label>
+        )}
         <button>Сохранить настройки</button>
       </form>
       {!c.demo && (
@@ -182,6 +148,7 @@ export function Settings({ c, leave }: { c: Controls; leave: () => void }) {
         </button>
       )}
       {msg && <p role="status">{msg}</p>}
+      {!c.demo && <BackupSettings c={c} />}
       <button className="text" onClick={leave}>
         {c.demo ? 'Закрыть пример' : 'Выйти на этом устройстве'}
       </button>

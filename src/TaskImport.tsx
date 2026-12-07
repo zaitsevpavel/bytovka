@@ -16,6 +16,7 @@ export function TaskImport({ c }: { c: Controls }) {
   const [message, report] = useState('')
   const chosen = rows.filter((r) => options[r.key]?.selected)
   const { v } = c
+  const shared = v.members.length > 1
   const change = (key: string, edit: Partial<Option>) =>
     setOptions((prev) => ({ ...prev, [key]: { ...prev[key], ...edit } }))
   const loadFile = async (file?: File) => {
@@ -65,10 +66,7 @@ export function TaskImport({ c }: { c: Controls }) {
   }
   return (
     <>
-      <p>
-        Выберите семейный JSON-черновик. Отмеченные дела появятся у всех
-        участников после нажатия «Добавить».
-      </p>
+      <p>Выберите JSON-черновик и отметьте дела для импорта.</p>
       <label>
         Файл черновика
         <input
@@ -80,9 +78,8 @@ export function TaskImport({ c }: { c: Controls }) {
       {message && <p role="status">{message}</p>}
       {rows.length > 0 && (
         <p>
-          Начальный вес — 1. Первый срок для ежедневных дел — сегодня в 22:00,
-          для остальных — в воскресенье в 22:00. Сроки и вес можно изменить в
-          карточке дела.
+          Первый срок для ежедневных дел — сегодня в 22:00, для остальных — в
+          воскресенье в 22:00. Сроки можно изменить в карточке дела.
         </p>
       )}
       {rows.map((row) => (
@@ -96,7 +93,7 @@ export function TaskImport({ c }: { c: Controls }) {
             <strong>{row.title}</strong>
           </label>
           <p>
-            {[row.owner, row.schedule, row.duration]
+            {[shared && row.owner, row.schedule, row.duration]
               .filter(Boolean)
               .join(' · ')}
           </p>
@@ -121,20 +118,22 @@ export function TaskImport({ c }: { c: Controls }) {
                   ))}
                 </select>
               </label>
-              <label>
-                Закрепить за участником
-                <select
-                  value={options[row.key].owner}
-                  onChange={(e) => change(row.key, { owner: e.target.value })}
-                >
-                  <option value="">Распределять автоматически</option>
-                  {v.members.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {shared && (
+                <label>
+                  Закрепить за участником
+                  <select
+                    value={options[row.key].owner}
+                    onChange={(e) => change(row.key, { owner: e.target.value })}
+                  >
+                    <option value="">Распределять автоматически</option>
+                    {v.members.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
             </>
           )}
         </article>

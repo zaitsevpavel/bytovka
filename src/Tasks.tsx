@@ -14,14 +14,15 @@ import { TaskImport } from './TaskImport'
 import { periods } from './taskDraft'
 export function TaskEditor({ c, task }: { c: Controls; task?: Task }) {
   const { v, save, close, day } = c,
-    members = v.members
+    members = v.members,
+    shared = members.length > 1
   const [error, setError] = useState('')
   return (
     <form
       onSubmit={async (e) => {
         e.preventDefault()
         const f = new FormData(e.currentTarget),
-          cap = f.getAll('can').map(String),
+          cap = shared ? f.getAll('can').map(String) : [v.me],
           wants = f.getAll('want').map(String)
         const pinned = fd(f, 'pin'),
           currentAssignment = fd(f, 'current'),
@@ -54,9 +55,9 @@ export function TaskEditor({ c, task }: { c: Controls; task?: Task }) {
             pinned,
           ),
           pinned: !!pinned,
-          capable: cap,
+          capable: shared ? cap : undefined,
           preferred: wants,
-          weight: Number(f.get('weight')),
+          weight: shared ? Number(f.get('weight')) : task?.weight || 1,
           repeat: fd(f, 'repeat') as Task['repeat'],
           priority: fd(f, 'priority') as Task['priority'],
           date,
@@ -111,17 +112,19 @@ export function TaskEditor({ c, task }: { c: Controls; task?: Task }) {
             ))}
           </select>
         </label>
-        <label>
-          Вес
-          <input
-            name="weight"
-            type="number"
-            min="1"
-            max="100"
-            required
-            defaultValue={task?.weight || 1}
-          />
-        </label>
+        {shared && (
+          <label>
+            Вес
+            <input
+              name="weight"
+              type="number"
+              min="1"
+              max="100"
+              required
+              defaultValue={task?.weight || 1}
+            />
+          </label>
+        )}
       </div>
       <label>
         Если срок прошёл
@@ -155,56 +158,60 @@ export function TaskEditor({ c, task }: { c: Controls; task?: Task }) {
         Мягкий срок
         <input type="date" name="soft" defaultValue={task?.soft} />
       </label>
-      <fieldset>
-        <legend>Предпочтения</legend>
-        {members.map((p) => (
-          <div className="person" key={p.id}>
-            <strong>{p.name}</strong>
-            <label>
-              <input
-                type="checkbox"
-                name="can"
-                value={p.id}
-                defaultChecked={
-                  task?.capable ? task.capable.includes(p.id) : true
-                }
-              />
-              Может
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                name="want"
-                value={p.id}
-                defaultChecked={task?.preferred?.includes(p.id)}
-              />
-              Хочет
-            </label>
-          </div>
-        ))}
-      </fieldset>
-      <label>
-        Закрепить на постоянку
-        <select name="pin" defaultValue={task?.pinned ? task.owner : ''}>
-          <option value="">Распределять автоматически</option>
-          {members.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Кто делает на этот раз
-        <select name="current" defaultValue={task?.assigned || ''}>
-          <option value="">По распределению</option>
-          {members.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      {shared && (
+        <>
+          <fieldset>
+            <legend>Предпочтения</legend>
+            {members.map((p) => (
+              <div className="person" key={p.id}>
+                <strong>{p.name}</strong>
+                <label>
+                  <input
+                    type="checkbox"
+                    name="can"
+                    value={p.id}
+                    defaultChecked={
+                      task?.capable ? task.capable.includes(p.id) : true
+                    }
+                  />
+                  Может
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    name="want"
+                    value={p.id}
+                    defaultChecked={task?.preferred?.includes(p.id)}
+                  />
+                  Хочет
+                </label>
+              </div>
+            ))}
+          </fieldset>
+          <label>
+            Закрепить на постоянку
+            <select name="pin" defaultValue={task?.pinned ? task.owner : ''}>
+              <option value="">Распределять автоматически</option>
+              {members.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Кто делает на этот раз
+            <select name="current" defaultValue={task?.assigned || ''}>
+              <option value="">По распределению</option>
+              {members.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </>
+      )}
       {error && <p role="alert">{error}</p>}
       <button className="primary">Сохранить</button>
     </form>
@@ -212,6 +219,7 @@ export function TaskEditor({ c, task }: { c: Controls; task?: Task }) {
 }
 export function TaskRow({ c, t }: { c: Controls; t: Task }) {
   const { v, day, save, show } = c,
+    shared = v.members.length > 1,
     who = t.assigned || t.owner
   const late =
     t.date < day ||
@@ -232,8 +240,20 @@ export function TaskRow({ c, t }: { c: Controls; t: Task }) {
       <button
         className={'check ' + (t.done ? 'checked' : '')}
         aria-label={'Выполнить: ' + t.title}
-        disabled={t.done || (!!t.capable && !t.capable.includes(v.me))}
-        onClick={() => save((h) => finish(h, t.id, v.me, day))}
+        disabled={
+          t.done || (shared && !!t.capable && !t.capable.includes(v.me))
+        }
+        onClick={() =>
+          save((h) =>
+            finish(
+              h,
+              t.id,
+              v.me,
+              day,
+              v.members.map((m) => m.id),
+            ),
+          )
+        }
       >
         {t.done && <Icon name="check" size={15} />}
       </button>
@@ -245,8 +265,9 @@ export function TaskRow({ c, t }: { c: Controls; t: Task }) {
           {t.title}
         </button>
         <p>
-          {name} · {pretty(t.date)} в {t.time}
-          {t.assigned
+          {shared && name + ' · '}
+          {pretty(t.date)} в {t.time}
+          {shared && t.assigned
             ? t.assignedManually
               ? ' · на этот раз'
               : ' · подхват'
@@ -256,34 +277,35 @@ export function TaskRow({ c, t }: { c: Controls; t: Task }) {
         {late && !t.done && <small className="danger">Срок прошёл</small>}
         {!t.done && (
           <div className="actions">
-            {t.assigned === v.me ? (
-              <button
-                onClick={() =>
-                  save((h) => {
-                    const x = h.tasks.find((a) => a.id === t.id)!
-                    x.assigned = ''
-                  })
-                }
-              >
-                Вернуть дело
-              </button>
-            ) : (
-              !t.assigned &&
-              who !== v.me &&
-              (!t.capable || t.capable.includes(v.me)) && (
+            {shared &&
+              (t.assigned === v.me ? (
                 <button
                   onClick={() =>
                     save((h) => {
                       const x = h.tasks.find((a) => a.id === t.id)!
-                      x.assigned = v.me
-                      x.assignedManually = false
+                      x.assigned = ''
                     })
                   }
                 >
-                  Подхватить
+                  Вернуть дело
                 </button>
-              )
-            )}
+              ) : (
+                !t.assigned &&
+                who !== v.me &&
+                (!t.capable || t.capable.includes(v.me)) && (
+                  <button
+                    onClick={() =>
+                      save((h) => {
+                        const x = h.tasks.find((a) => a.id === t.id)!
+                        x.assigned = v.me
+                        x.assignedManually = false
+                      })
+                    }
+                  >
+                    Подхватить
+                  </button>
+                )
+              ))}
             {late && t.priority === 'Важно' && t.repeat !== 'once' && (
               <button
                 onClick={() =>
@@ -300,7 +322,10 @@ export function TaskRow({ c, t }: { c: Controls; t: Task }) {
   )
 }
 export function Tasks({ c }: { c: Controls }) {
-  const [filter, set] = useState('Все')
+  const [selected, set] = useState('Все')
+  const shared = c.v.members.length > 1
+  const tabs = shared ? ['Все', 'Мои', 'Готово'] : ['Все', 'Готово']
+  const filter = tabs.includes(selected) ? selected : 'Все'
   const list = c.v.doc.tasks
     .filter((t) =>
       filter === 'Готово'
@@ -321,7 +346,7 @@ export function Tasks({ c }: { c: Controls }) {
         </button>
       </div>
       <div className="tabs">
-        {['Все', 'Мои', 'Готово'].map((f) => (
+        {tabs.map((f) => (
           <button key={f} aria-pressed={f === filter} onClick={() => set(f)}>
             {f}
           </button>

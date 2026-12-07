@@ -9,4 +9,5 @@ export type Controls = {
   notify: (s: string) => void
   show: (title: string, node: ReactNode) => void
   close: () => void
+  refresh: () => Promise<void>
 }

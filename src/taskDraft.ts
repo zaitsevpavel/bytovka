@@ -89,8 +89,8 @@ export function importTasks(
         .filter(Boolean)
         .join(' · '),
       owner: chooseOwner(home, people, people, [], opt.owner),
-      pinned: !!opt.owner,
-      capable: people,
+      pinned: people.length > 1 && !!opt.owner,
+      capable: people.length > 1 ? people : undefined,
       weight: 1,
       date,
       time: '22:00',

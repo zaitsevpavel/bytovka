@@ -56,7 +56,6 @@ function sample(): View {
       priority: 'Важно',
       skip: 0,
       done: false,
-      pinned: true,
     },
     {
       id: id(),
@@ -65,7 +64,7 @@ function sample(): View {
       time: '21:00',
       soft: '',
       repeat: 'weekly',
-      owner: 'two',
+      owner: 'one',
       assigned: '',
       weight: 1,
       priority: 'По возможности',
@@ -73,8 +72,8 @@ function sample(): View {
       done: false,
     },
   )
-  const slot = newSlot(day, 'Ужин', d.recipes[1], 2, 'two')
-  slot.yield = 4
+  const slot = newSlot(day, 'Ужин', d.recipes[1], 1, 'one')
+  slot.yield = 2
   d.slots.push(slot, {
     ...slot,
     id: id(),
@@ -87,10 +86,7 @@ function sample(): View {
   return {
     home: 'demo',
     me: 'one',
-    members: [
-      { id: 'one', name: 'Я' },
-      { id: 'two', name: 'Саша' },
-    ],
+    members: [{ id: 'one', name: 'Я' }],
     revision: 0,
     doc: d,
   }
@@ -108,7 +104,8 @@ export default function App() {
     )
   const current = useRef<View | null>(null),
     pending = useRef(false),
-    demoRef = useRef(false)
+    demoRef = useRef(false),
+    readSequence = useRef(0)
   const set = (value: View | null) => {
     current.current = value
     setView(value)
@@ -124,11 +121,23 @@ export default function App() {
   }
   const close = useCallback(() => setModal(null), []),
     show = (title: string, node: ReactNode) => setModal({ title, node })
+  const clearPrivateView = useCallback(() => {
+    readSequence.current++
+    localStorage.removeItem(cache)
+    set(null)
+    close()
+  }, [close])
   const refresh = useCallback(async () => {
     if (demoRef.current || pending.current) return
+    const sequence = ++readSequence.current
     try {
       const value = await read()
-      if (demoRef.current || pending.current) return
+      if (
+        demoRef.current ||
+        pending.current ||
+        sequence !== readSequence.current
+      )
+        return
       if (value) {
         if (
           !current.current ||
@@ -139,17 +148,28 @@ export default function App() {
           store(cache, value)
         }
       } else {
-        localStorage.removeItem(cache)
-        set(null)
+        if (current.current)
+          notify('С этого устройства больше нет доступа к дому.')
+        clearPrivateView()
       }
       setOffline(false)
-    } catch {
-      if (!current.current) set(getCached(cache))
-      setOffline(true)
+    } catch (e) {
+      if (demoRef.current || sequence !== readSequence.current) return
+      const message = e instanceof Error ? e.message : String(e)
+      if (
+        !navigator.onLine ||
+        /fetch|network|load failed|offline|timeout/i.test(message)
+      ) {
+        if (!current.current) set(getCached(cache))
+        setOffline(true)
+      } else {
+        clearPrivateView()
+        notify(humanError(e))
+      }
     } finally {
       start(false)
     }
-  }, [])
+  }, [clearPrivateView])
   useEffect(() => {
     void refresh()
     const listen = () => {
@@ -158,6 +178,10 @@ export default function App() {
     const network = () => {
       setOffline(!navigator.onLine)
       if (navigator.onLine) void refresh()
+    }
+    const forget = (event: StorageEvent) => {
+      if (!demoRef.current && event.key === cache && event.newValue === null)
+        clearPrivateView()
     }
     const route = () => {
       const [hash, task] = location.hash.slice(1).split('/')
@@ -177,14 +201,16 @@ export default function App() {
     window.addEventListener('online', network)
     window.addEventListener('offline', network)
     window.addEventListener('hashchange', route)
+    window.addEventListener('storage', forget)
     return () => {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', listen)
       window.removeEventListener('online', network)
       window.removeEventListener('offline', network)
       window.removeEventListener('hashchange', route)
+      window.removeEventListener('storage', forget)
     }
-  }, [refresh])
+  }, [refresh, clearPrivateView])
   useEffect(() => {
     if (note) {
       const t = setTimeout(() => notify(''), 6500)
@@ -197,7 +223,10 @@ export default function App() {
       notify('Для изменений нужно подключение к сети.')
       return false
     }
-    if (current.current?.revision !== v.revision) {
+    if (
+      current.current?.revision !== v.revision ||
+      current.current.members.length !== v.members.length
+    ) {
       close()
       notify('Данные обновились. Повторите действие.')
       return false
@@ -215,7 +244,7 @@ export default function App() {
       return true
     } catch (e) {
       notify(humanError(e))
-      if ((e as Error).message.includes('revision_conflict')) {
+      if (!demo) {
         close()
         setTimeout(() => void refresh(), 0)
       }
@@ -241,7 +270,7 @@ export default function App() {
         notify(humanError(error))
         return
       }
-      localStorage.removeItem(cache)
+      clearPrivateView()
     }
     demoRef.current = false
     setDemo(false)
@@ -259,6 +288,7 @@ export default function App() {
         Intl.DateTimeFormat().resolvedOptions().timeZone,
       )
       const { recovery, ...view } = entered
+      readSequence.current++
       set(view)
       store(cache, view)
       setInvite('')
@@ -291,7 +321,9 @@ export default function App() {
     }
   }
   const day = v ? today(v.doc.tz) : '',
-    c: Controls | null = v ? { v, day, demo, save, notify, show, close } : null
+    c: Controls | null = v
+      ? { v, day, demo, save, notify, show, close, refresh }
+      : null
   useEffect(() => {
     const [screen, task] = location.hash.slice(1).split('/')
     if (v && screen === 'tasks' && task) {
@@ -339,7 +371,7 @@ export default function App() {
         <main className="welcome">
           <div className="welcomehero">
             <img src="./icon-192.png" width="74" height="74" alt="" />
-            <h1>Наш дом</h1>
+            <h1>Дом</h1>
             <p>Дела, меню и покупки на одной неделе.</p>
           </div>
           {entry || invite ? (
@@ -351,6 +383,10 @@ export default function App() {
               }}
             >
               <h2>Войти в дом</h2>
+              <p>
+                Код нового дома создаст отдельный дом. Приглашение добавит вас в
+                существующий, а код восстановления откроет ваш профиль.
+              </p>
               <label>
                 Ваше имя
                 <input
@@ -361,7 +397,7 @@ export default function App() {
                 />
               </label>
               <label>
-                Приглашение или код восстановления
+                Код нового дома, приглашение или код восстановления
                 <input
                   name="code"
                   required
@@ -378,7 +414,7 @@ export default function App() {
             </form>
           ) : (
             <button className="primary wide" onClick={() => setEntry(true)}>
-              Войти по приглашению
+              Войти или создать дом по коду
             </button>
           )}
           <button className="wide" onClick={showDemo}>
@@ -430,13 +466,12 @@ export default function App() {
                     <h2>{meal?.recipe.title || 'Что готовим?'}</h2>
                     <p>
                       {meal
-                        ? who(meal.cook) +
-                          ' · ' +
+                        ? (v.members.length > 1 ? who(meal.cook) + ' · ' : '') +
                           meal.mode.toLocaleLowerCase('ru') +
                           ' · ' +
                           meal.servings +
                           ' порц.'
-                        : 'Выберите блюда, распределите готовку и соберите покупки.'}
+                        : 'Выберите блюда на неделю, чтобы собрать список покупок.'}
                     </p>
                     <button onClick={() => go('food')}>
                       {meal ? 'Открыть меню' : 'Составить меню'}

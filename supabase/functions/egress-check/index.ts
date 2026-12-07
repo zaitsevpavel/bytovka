@@ -191,9 +191,15 @@ Deno.serve(async (req) => {
     check(
       'vkusvill.recipes',
       'https://mcp.vkusvill.ru/mcp',
-      body(
-        rpc('tools/call', { name: 'vkusvill_recipes', arguments: recipeArgs }),
-      ),
+      {
+        ...body(
+          rpc('tools/call', {
+            name: 'vkusvill_recipes',
+            arguments: recipeArgs,
+          }),
+        ),
+        headers: { ...common, 'MCP-Protocol-Version': '2025-11-25' },
+      },
       (v) =>
         !v.result?.isError &&
         JSON.parse(v.result.content[0].text)?.data?.items?.length > 0,
