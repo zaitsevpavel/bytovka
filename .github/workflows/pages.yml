@@ -1,33 +1,96 @@
-name: Publish household PWA
+name: Check and publish household PWA
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
+
 permissions:
   contents: read
-  pages: write
-  id-token: write
+
 concurrency:
-  group: github-pages
-  cancel-in-progress: false
+  group: household-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  build:
+  verify:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: local
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          if git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"; then
+            state=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/statuses" \
+              | jq -r --arg owner "$OWNER" '[.[][] | select(.context == "bytovka/local-tests" and .creator.login == $owner)][0].state // ""')
+            if [[ "$state" == success ]]; then echo "tested=true" >> "$GITHUB_OUTPUT"; fi
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm test
+      - if: steps.local.outputs.tested != 'true'
+        run: npm test
       - run: npm run build
-      - uses: actions/upload-pages-artifact@v3
+      - if: steps.local.outputs.tested != 'true'
+        run: npm run test:browser
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+      - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
         with:
           path: dist
-  deploy:
-    needs: build
+
+  backend:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: verify
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/runs?branch=main&status=success&per_page=100" \
+            --jq '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | .head_sha' | sed -n '1p')
+          # Last verified release before CI took over backend deployment.
+          base=${base:-16ef8bcd0dc01f92f4b08a297c30e11e19c6467b}
+          git merge-base --is-ancestor "$base" HEAD
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+          if ! git diff --quiet "$base" HEAD -- supabase/functions; then echo "functions=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.baseline.outputs.functions == 'true'
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.67.1
+      - run: python3 scripts/release-backend.py "$BASE_SHA"
+        env:
+          BASE_SHA: ${{ steps.baseline.outputs.sha }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          EGRESS_OPERATOR_ID: ${{ secrets.EGRESS_OPERATOR_ID }}
+
+  deploy:
+    needs: [verify, backend]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

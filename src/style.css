@@ -5,14 +5,14 @@
     'Inter',
     system-ui,
     sans-serif;
-  color: #203529;
-  background: #f6f7f1;
+  color: #172f30;
+  background: #f5f6f2;
   font-synthesis: none;
-  --green: #174737;
-  --secondary: #536758;
-  --line: #dbe1d7;
-  --paper: #fffef9;
-  --acid: #e3edac;
+  --green: #104f4b;
+  --secondary: #526867;
+  --line: #dbe4df;
+  --paper: #ffffff;
+  --acid: #ddf395;
 }
 * {
   box-sizing: border-box;
@@ -71,7 +71,7 @@ a {
   max-width: 740px;
   margin: auto;
   padding: 0 max(18px, env(safe-area-inset-left)) 115px;
-  background: #f6f7f1;
+  background: #f5f6f2;
   min-height: 100dvh;
 }
 header {
@@ -159,25 +159,25 @@ h3 {
   background: var(--green);
   color: #fffdef;
   border-radius: 24px;
-  padding: 24px;
+  padding: clamp(24px, 5vw, 42px);
+  background: linear-gradient(115deg, #123f41, #176560);
 }
 .todayhero:after,
 .welcomehero:after {
   content: '';
   position: absolute;
   z-index: -1;
-  width: 160px;
-  height: 160px;
-  border: 1px solid #657b53;
-  box-shadow:
-    0 0 0 15px #365a43,
-    0 0 0 16px #657b53,
-    0 0 0 31px #365a43,
-    0 0 0 32px #657b53;
+  width: 54%;
+  aspect-ratio: 1;
+  right: -18%;
+  bottom: -42%;
   border-radius: 50%;
-  right: -90px;
-  top: 35px;
-  opacity: 0.65;
+  border: clamp(12px, 2.4vw, 30px) solid #dcf2a42e;
+  box-shadow:
+    0 0 0 20px #10464066,
+    0 0 0 40px #d4efaf24,
+    0 0 0 59px #11554d,
+    0 0 0 80px #dbf4a91c;
 }
 .herotop {
   display: flex;
@@ -189,8 +189,7 @@ h3 {
 }
 .todayhero h2,
 .welcomehero h1 {
-  font-family: Georgia, serif;
-  font-weight: 500;
+  font-weight: 680;
   font-size: clamp(2rem, 6.6vw, 3.2rem);
   margin: 15px 0 6px;
   max-width: 90%;
@@ -417,7 +416,7 @@ nav {
   display: flex;
   justify-content: space-around;
   padding: 7px 10px max(8px, env(safe-area-inset-bottom));
-  background: #fffef9f7;
+  background: #fffffff7;
   border-top: 1px solid var(--line);
 }
 nav button {
@@ -612,4 +611,139 @@ fieldset {
 .budget-account small {
   display: block;
   font-weight: 400;
+}
+
+/* The same navigation becomes a rail when there is room beside the workspace. */
+body {
+  background: #f5f6f2;
+}
+.frame {
+  max-width: 800px;
+}
+.brand {
+  font-size: 1.35rem;
+}
+button,
+.primary {
+  min-height: 44px;
+}
+.check {
+  min-height: 27px;
+}
+.linktitle,
+.text {
+  min-height: auto;
+}
+.card,
+.shoppinglink,
+dialog {
+  box-shadow: 0 3px 14px #18383609;
+}
+.card,
+.shoppinglink {
+  border-radius: 20px;
+}
+.tabs {
+  background: #e6ece8;
+}
+input[type='checkbox'] {
+  accent-color: var(--green);
+}
+.week {
+  border-block: 1px solid var(--line);
+  padding-block: 10px;
+}
+.week button {
+  border-radius: 50%;
+}
+nav {
+  width: min(calc(100% - 24px), 540px);
+  bottom: max(10px, env(safe-area-inset-bottom));
+  border: 1px solid var(--line);
+  padding: 5px;
+  background: #fffffffa;
+  border-radius: 22px;
+  box-shadow: 0 8px 32px #243d3525;
+}
+nav button {
+  flex: 1;
+  min-width: 0;
+  border-radius: 16px;
+}
+nav [aria-current='page'] {
+  background: #dff0e3;
+  color: #17473d;
+}
+.welcome {
+  padding-block: clamp(24px, 6vh, 68px);
+}
+.welcomehero img {
+  width: 52px;
+  height: 52px;
+}
+.welcomehero h1 {
+  font-size: clamp(2.6rem, 8vw, 4.25rem);
+}
+@media (hover: hover) {
+  button:enabled:hover {
+    border-color: #9db9ad;
+  }
+  nav button:enabled:hover,
+  .menurow:hover {
+    background-color: #edf4ef;
+  }
+}
+@media (min-width: 960px) {
+  .signed-in {
+    max-width: 1280px;
+    display: grid;
+    grid-template-columns: 196px minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    column-gap: clamp(28px, 5vw, 72px);
+    padding: 0 36px 64px;
+  }
+  .signed-in header {
+    grid-column: 1 / -1;
+    height: 84px;
+  }
+  .signed-in main {
+    grid-column: 2;
+    grid-row: 2;
+    padding-top: 40px;
+    min-width: 0;
+  }
+  .signed-in nav {
+    position: sticky;
+    top: 28px;
+    bottom: auto;
+    left: auto;
+    transform: none;
+    grid-row: 2;
+    grid-column: 1;
+    align-self: start;
+    width: 100%;
+    margin-top: 40px;
+    display: grid;
+    gap: 5px;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+  }
+  nav button {
+    display: flex;
+    justify-content: flex-start;
+    padding: 14px 18px;
+    gap: 13px;
+    font-size: 1rem;
+  }
+  .todayhero {
+    padding: 38px;
+  }
+  .dashboard .shoppinglink {
+    padding: 20px;
+  }
+  .welcome {
+    max-width: 580px;
+  }
 }

@@ -345,7 +345,7 @@ export default function App() {
         .filter((t) => !t.done)
         .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)) || []
   return (
-    <div className="frame">
+    <div className={v ? 'frame signed-in' : 'frame'}>
       <header>
         <div className="brand">
           <img src="./icon-192.png" width="34" height="34" alt="" />
@@ -425,7 +425,7 @@ export default function App() {
         v &&
         c && (
           <>
-            <main>
+            <main className={tab === 'home' ? 'dashboard' : undefined}>
               {demo && (
                 <div className="notice">
                   Пример на этом устройстве{' '}
