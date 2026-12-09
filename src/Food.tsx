@@ -27,10 +27,27 @@ import {
   type Recipe,
   type Slot,
 } from './domain'
-import { Icon, fd, pretty } from './ui'
+import {
+  menuDays,
+  overdueBatch,
+  relatedServings,
+  replacementOptions,
+  replaceMeal,
+} from './menu'
+import {
+  Action,
+  Icon,
+  fd,
+  pretty,
+  FieldGrid,
+  AddAction,
+  PageHeader,
+  Segments,
+  Panel,
+} from './ui'
 import type { Controls } from './types'
 import { db } from './backend'
-import { PresetLibrary, usePersonal } from './PersonalSettings'
+import { usePersonal } from './PersonalSettings'
 import { importedParts, recipeSections, recipeText } from './recipeText'
 import { collectionRows, removeLibraryRecipes } from './collection'
 import { adaptDairy } from './diet'
@@ -311,7 +328,7 @@ function SlotEditor({
           c.close()
       }}
     >
-      <div className="fields meal-date">
+      <FieldGrid singleOnMobile>
         <label>
           День
           <input
@@ -335,7 +352,7 @@ function SlotEditor({
             ))}
           </select>
         </label>
-      </div>
+      </FieldGrid>
       <label>
         Что сделать
         <select value={source} onChange={(e) => setSource(e.target.value)}>
@@ -387,7 +404,7 @@ function SlotEditor({
             : 'На выбранный день нет свободных порций.'}
         </p>
       )}
-      <div className="fields">
+      <FieldGrid>
         <label>
           Порций на приём
           <input
@@ -418,7 +435,7 @@ function SlotEditor({
             />
           </label>
         )}
-      </div>
+      </FieldGrid>
       {shown && editableItems && (
         <IngredientChoices
           key={source + shown.id + (batch?.id ?? '') + profile?.lactoseFree}
@@ -457,6 +474,128 @@ function SlotEditor({
     </form>
   )
 }
+function ReplaceMeal({ c, slot }: { c: Controls; slot: Slot }) {
+  const { profile, error } = usePersonal(c)
+  const options = replacementOptions(c.v.doc, slot)
+  const related = relatedServings(c.v.doc, slot)
+  const [picked, choose] = useState('')
+  const [busy, setBusy] = useState(false)
+  const chosen = options.find((r) => r.id === picked)
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault()
+        if (!profile || !chosen || busy) return
+        setBusy(true)
+        try {
+          if (
+            await c.save((h) =>
+              replaceMeal(
+                h,
+                slot,
+                adaptDairy(chosen, profile.lactoseFree),
+                c.day,
+              ),
+            )
+          )
+            c.close()
+        } finally {
+          setBusy(false)
+        }
+      }}
+    >
+      <p>
+        {pretty(slot.date)} · {slot.meal} · {slot.servings} порц.
+      </p>
+      <p>Выберите, что приготовить вместо «{slot.recipe.title}».</p>
+      {options.length ? (
+        <fieldset className="choice-list">
+          <legend>Блюда на эту неделю</legend>
+          {options.map((r) => (
+            <label key={r.id} className="draftcheck">
+              <input
+                type="radio"
+                name="replacement"
+                value={r.id}
+                checked={picked === r.id}
+                onChange={() => choose(r.id)}
+              />
+              {r.title}
+            </label>
+          ))}
+        </fieldset>
+      ) : (
+        <p>В пожеланиях на эту неделю пока нет другой подходящей замены.</p>
+      )}
+      {!!related.length && (
+        <div>
+          <strong>Замена также обновит</strong>
+          <ul>
+            {related.map((s) => (
+              <li key={s.id}>
+                {pretty(s.date)} · {s.meal}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {error && <p role="alert">{error}</p>}
+      <button className="primary" disabled={!profile || !chosen || busy}>
+        Сохранить замену
+      </button>
+      <Action
+        variant="quiet"
+        onClick={() =>
+          c.show(
+            'Изменить приём пищи',
+            <SlotEditor c={c} date={slot.date} existing={slot} />,
+          )
+        }
+      >
+        Изменить дату, порции или способ приготовления
+      </Action>
+    </form>
+  )
+}
+
+function MealRow({ c, slot }: { c: Controls; slot: Slot }) {
+  const past = slot.date < c.day
+  const root = overdueBatch(c.v.doc.slots, slot, c.day)
+  const status =
+    slot.mode === 'Готовить'
+      ? slot.cooked
+        ? 'Приготовлено'
+        : past
+          ? 'Готовка не подтверждена'
+          : 'Готовить'
+      : slot.served
+        ? 'Подано'
+        : slot.mode
+  return (
+    <button
+      className={'meal-row' + (past ? ' past' : '')}
+      onClick={() =>
+        c.show(
+          slot.recipe.title,
+          <RecipeView c={c} r={slot.recipe} date={slot.date} slot={slot} />,
+        )
+      }
+    >
+      <span className="meal-label">{slot.meal}</span>
+      <strong>{slot.recipe.title}</strong>
+      <small>
+        {status} · {slot.servings} порц.
+      </small>
+      {root && (
+        <span className="batch-warning">
+          <Icon name="warning" size={16} />
+          Готовка за {pretty(root.date)} не подтверждена
+        </span>
+      )}
+    </button>
+  )
+}
+
 function IngredientChoices({
   recipe,
   omitted = [],
@@ -526,6 +665,7 @@ function RecipeView({
   const [freezerError, failFreezer] = useState('')
   const root =
     slot && h.slots.find((s) => s.batch === slot.batch && s.mode === 'Готовить')
+  const missingCook = slot && overdueBatch(h.slots, slot, c.day)
   const owner =
     c.v.members.length > 1 && c.v.members.find((m) => m.id === slot?.cook)?.name
   const items = slot ? portionItems(slot) : r.items
@@ -542,6 +682,32 @@ function RecipeView({
               .join(' · ')
           : r.servings + ' порц.'}
       </p>
+      {missingCook && (
+        <div className="settings-group">
+          <span className="batch-warning">
+            <Icon name="warning" size={16} />
+            Готовка за {pretty(missingCook.date)} не подтверждена
+          </span>
+          <div>
+            <Action
+              variant="quiet"
+              onClick={() =>
+                c.show(
+                  'Готовка за ' + pretty(missingCook.date),
+                  <RecipeView
+                    c={c}
+                    r={missingCook.recipe}
+                    date={missingCook.date}
+                    slot={missingCook}
+                  />,
+                )
+              }
+            >
+              Открыть готовку
+            </Action>
+          </div>
+        </div>
+      )}
       <h3>{slot ? 'На этот приём пищи' : 'Ингредиенты'}</h3>
       <ul className="ingredient">
         {items.flatMap((i, n) => [
@@ -742,13 +908,10 @@ function RecipeView({
             <button
               disabled={slot.mode === 'Готовить' ? slot.cooked : slot.served}
               onClick={() =>
-                c.show(
-                  'Заменить в меню',
-                  <SlotEditor c={c} date={date} existing={slot} />,
-                )
+                c.show('Заменить блюдо', <ReplaceMeal c={c} slot={slot} />)
               }
             >
-              Заменить в меню
+              Заменить
             </button>
             <button
               disabled={slot.mode === 'Готовить' ? slot.cooked : slot.served}
@@ -1065,13 +1228,12 @@ export function Food({ c }: { c: Controls }) {
     [week, setWeek] = useState(monday(c.day))
   const h = c.v.doc,
     slots = h.slots.filter((s) => s.date >= week && s.date < plus(week, 7))
+  const days = menuDays(slots, week, c.day)
   const resetCount = weekDraftIds(h, week, c.day).size
   return (
     <>
-      <div className="sectionhead">
-        <h1>Еда</h1>
-        <button
-          className="primary compact"
+      <PageHeader title="Еда">
+        <AddAction
           onClick={() =>
             view === 'Меню'
               ? c.show(
@@ -1083,103 +1245,115 @@ export function Food({ c }: { c: Controls }) {
                 )
               : c.show('Свой рецепт', <RecipeEditor c={c} />)
           }
-        >
-          <Icon name="plus" size={16} />
-          Добавить
-        </button>
-      </div>
-      <div className="tabs">
-        {['Меню', 'Рецепты'].map((x) => (
-          <button key={x} aria-pressed={view === x} onClick={() => setView(x)}>
-            {x}
-          </button>
-        ))}
-      </div>
+        />
+      </PageHeader>
+      <Segments
+        options={['Меню', 'Рецепты']}
+        value={view}
+        onChange={setView}
+        label="Раздел еды"
+      />
       {view === 'Меню' ? (
         <>
-          <div className="week">
-            <button
-              aria-label="Предыдущая неделя"
-              onClick={() => setWeek(plus(week, -7))}
-            >
-              ‹
-            </button>
-            <strong>
-              {pretty(week)} — {pretty(plus(week, 6))}
-            </strong>
-            <button
-              aria-label="Следующая неделя"
-              onClick={() => setWeek(plus(week, 7))}
-            >
-              ›
-            </button>
-          </div>
-          <div className="actions standalone">
-            <button
-              disabled={plus(week, 6) < c.day}
-              onClick={() =>
-                c.show('Пожелания по блюдам', <WeekRecipes c={c} week={week} />)
-              }
-            >
-              Пожелания по блюдам
-            </button>
-            <button
-              disabled={plus(week, 6) < c.day}
-              onClick={() =>
-                c.show('Черновик на неделю', <WeekDraft c={c} week={week} />)
-              }
-            >
-              Предложить неделю
-            </button>
-            {resetCount > 0 && (
+          <section className="week-panel" aria-label="Планирование недели">
+            <div className="week">
               <button
+                aria-label="Предыдущая неделя"
+                onClick={() => setWeek(plus(week, -7))}
+              >
+                ‹
+              </button>
+              <strong>
+                {week.slice(0, 7) === plus(week, 6).slice(0, 7)
+                  ? Number(week.slice(-2))
+                  : pretty(week)}{' '}
+                – {pretty(plus(week, 6))}
+              </strong>
+              <button
+                aria-label="Следующая неделя"
+                onClick={() => setWeek(plus(week, 7))}
+              >
+                ›
+              </button>
+            </div>
+            <div className="week-tools">
+              <button
+                disabled={plus(week, 6) < c.day}
                 onClick={() =>
                   c.show(
-                    'Сбросить черновик недели?',
-                    <>
-                      <p>
-                        {pretty(week)} — {pretty(plus(week, 6))}. Приёмов пищи к
-                        удалению: {resetCount}. В их число входят и добавленные
-                        вручную.
-                      </p>
-                      <div className="actions">
-                        <button onClick={c.close}>Отмена</button>
-                        <button
-                          onClick={async () => {
-                            if (
-                              await c.save((d) =>
-                                resetWeekDraft(d, week, c.day),
-                              )
-                            ) {
-                              c.close()
-                              c.notify('Черновик сброшен.')
-                            }
-                          }}
-                        >
-                          Сбросить черновик
-                        </button>
-                      </div>
-                    </>,
+                    'Пожелания по блюдам',
+                    <WeekRecipes c={c} week={week} />,
                   )
                 }
               >
-                Сбросить черновик
+                Пожелания по блюдам
               </button>
-            )}
-            <button
-              disabled={!slots.length || h.approved.includes(week)}
-              onClick={() =>
-                c.save((d) => {
-                  if (!d.approved.includes(week)) d.approved.push(week)
-                })
-              }
-            >
-              {h.approved.includes(week)
-                ? 'Меню утверждено'
-                : 'Утвердить неделю'}
-            </button>
-          </div>
-          {Array.from({ length: 7 }, (_, i) => plus(week, i)).map((date) => (
+              <details className="week-actions">
+                <summary>Действия</summary>
+                <div className="week-action-list">
+                  <button
+                    disabled={plus(week, 6) < c.day}
+                    onClick={() =>
+                      c.show(
+                        'Черновик на неделю',
+                        <WeekDraft c={c} week={week} />,
+                      )
+                    }
+                  >
+                    Предложить неделю
+                  </button>
+                  {resetCount > 0 && (
+                    <button
+                      onClick={() =>
+                        c.show(
+                          'Сбросить черновик недели?',
+                          <>
+                            <p>
+                              {pretty(week)} — {pretty(plus(week, 6))}. Приёмов
+                              пищи к удалению: {resetCount}. В их число входят и
+                              добавленные вручную.
+                            </p>
+                            <div className="actions">
+                              <button onClick={c.close}>Отмена</button>
+                              <button
+                                onClick={async () => {
+                                  if (
+                                    await c.save((d) =>
+                                      resetWeekDraft(d, week, c.day),
+                                    )
+                                  ) {
+                                    c.close()
+                                    c.notify('Черновик сброшен.')
+                                  }
+                                }}
+                              >
+                                Сбросить черновик
+                              </button>
+                            </div>
+                          </>,
+                        )
+                      }
+                    >
+                      Сбросить черновик
+                    </button>
+                  )}
+                  <button
+                    disabled={!slots.length || h.approved.includes(week)}
+                    onClick={() =>
+                      c.save((d) => {
+                        if (!d.approved.includes(week)) d.approved.push(week)
+                      })
+                    }
+                  >
+                    {h.approved.includes(week)
+                      ? 'Меню утверждено'
+                      : 'Утвердить неделю'}
+                  </button>
+                </div>
+              </details>
+            </div>
+          </section>
+          {days.map(({ date, entries }) => (
             <section className="mealday" key={date}>
               <h3>
                 {pretty(date, {
@@ -1188,51 +1362,34 @@ export function Food({ c }: { c: Controls }) {
                   month: 'short',
                 })}
               </h3>
-              <div className="card">
-                {slots
-                  .filter((s) => s.date === date)
-                  .sort((a, b) => meals.indexOf(a.meal) - meals.indexOf(b.meal))
-                  .map((s) => (
-                    <button
-                      className="menurow"
-                      key={s.id}
-                      onClick={() =>
-                        c.show(
-                          s.recipe.title,
-                          <RecipeView
-                            c={c}
-                            r={s.recipe}
-                            date={date}
-                            slot={s}
-                          />,
-                        )
-                      }
-                    >
-                      <span className="minilabel">{s.meal}</span>
-                      <strong>{s.recipe.title}</strong>
-                      <small>
-                        {(s.mode === 'Готовить' ? s.cooked : s.served)
-                          ? 'Приготовлено'
-                          : s.mode}{' '}
-                        · {s.servings} порц.
-                      </small>
-                    </button>
-                  ))}
-                <button
-                  className="emptybtn"
-                  onClick={() =>
-                    c.show('Добавить в меню', <SlotEditor c={c} date={date} />)
-                  }
-                >
-                  + Приём пищи
-                </button>
-              </div>
+              <Panel>
+                {entries.map((slot) => (
+                  <MealRow key={slot.id} c={c} slot={slot} />
+                ))}
+                {date >= c.day && (
+                  <button
+                    className="emptybtn"
+                    onClick={() =>
+                      c.show(
+                        'Добавить в меню',
+                        <SlotEditor c={c} date={date} />,
+                      )
+                    }
+                  >
+                    + Приём пищи
+                  </button>
+                )}
+              </Panel>
             </section>
           ))}
+          {!days.length && (
+            <p className="empty">
+              На этой неделе нет неподтверждённых готовок.
+            </p>
+          )}
         </>
       ) : (
         <>
-          <PresetLibrary c={c} />
           {!c.demo && (
             <button
               className="wide"
@@ -1264,7 +1421,7 @@ export function Food({ c }: { c: Controls }) {
               Найти рецепт во ВкусВилле
             </button>
           )}
-          <div className="card">
+          <Panel>
             {h.recipes.map((r) => (
               <button
                 className="menurow"
@@ -1289,7 +1446,7 @@ export function Food({ c }: { c: Controls }) {
                 </small>
               </button>
             ))}
-          </div>
+          </Panel>
         </>
       )}
     </>

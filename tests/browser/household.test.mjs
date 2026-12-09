@@ -3,7 +3,7 @@ import { after, before, test } from 'node:test'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { chromium, webkit } from 'playwright'
-import { initial } from '../../src/domain.ts'
+import { initial, newSlot } from '../../src/domain.ts'
 
 let browser
 before(async () => {
@@ -15,14 +15,16 @@ before(async () => {
 after(() => browser?.close())
 
 for (const [width, height] of [
+  [320, 740],
   [390, 844],
   [1280, 900],
 ]) {
-  test(`Navigation and profile-specific recipe offer at ${width}px`, async () => {
+  test(`Responsive menus, replacements and collection settings at ${width}px`, async () => {
     const page = await browser.newPage({
       viewport: { width, height },
       serviceWorkers: 'block',
     })
+    page.setDefaultTimeout(10000)
     const errors = []
     page.on('pageerror', (e) => errors.push(e.message))
     const doc = initial('UTC')
@@ -34,15 +36,28 @@ for (const [width, height] of [
       revision: 0,
     }
     doc.excludedRecipes = [doc.recipes[0].id]
-    let showPreset = true
+    const root = newSlot('2026-12-07', 'Обед', doc.recipes[1], 1, 'member')
+    root.recipe.title = 'Макароны с говяжьим фаршем и помидорами'
+    root.yield = 2
+    doc.slots.push(root, {
+      ...root,
+      id: 'future',
+      mode: 'Разогреть',
+      date: '2026-12-10',
+    })
+    await page.clock.setFixedTime(new Date('2026-12-10T12:00:00Z'))
     const preset = {
       title: 'Авторская подборка',
-      recipes: [{ ...doc.recipes[0], id: 'offered' }],
+      recipes: Array.from({ length: 15 }, (_, n) => ({
+        ...doc.recipes[0],
+        id: 'offered-' + n,
+        title: 'Авторский рецепт ' + (n + 1),
+      })),
     }
     const session = {
       access_token: 'test-access',
       refresh_token: 'test-refresh',
-      expires_at: Math.floor(Date.now() / 1000) + 3600,
+      expires_at: Math.floor(Date.parse('2026-12-10T18:00:00Z') / 1000),
       user: { id: 'test-user' },
     }
     await page.addInitScript(
@@ -57,14 +72,12 @@ for (const [width, height] of [
           view.doc = route.request().postDataJSON().updated
           view.revision++
         }
-        if (name === 'bytovka_set_preset_visibility')
-          showPreset = route.request().postDataJSON().enabled
         const data =
           name === 'bytovka_read' || name === 'bytovka_save'
             ? view
             : name === 'bytovka_personal'
               ? {
-                  showPreset,
+                  showPreset: false,
                   preset,
                   lactoseFree: false,
                   bankOwner: false,
@@ -109,30 +122,100 @@ for (const [width, height] of [
       await page.getByRole('button', { name: 'Пожелания по блюдам' }).click()
       assert.equal(await egg.isChecked(), true)
       await page.getByRole('button', { name: 'Закрыть', exact: true }).click()
-      await openRecipes()
-      const banner = page.getByRole('heading', { name: preset.title })
-      await banner.waitFor()
-      await page
-        .getByRole('button', { name: 'Скрыть авторскую подборку' })
-        .click()
-      await banner.waitFor({ state: 'hidden' })
-      await page.reload()
-      await openRecipes()
-      await page.getByRole('button', { name: 'Настройки дома' }).click()
-      const visible = page.getByLabel('Показывать авторскую подборку', {
-        exact: false,
-      })
-      await visible.waitFor()
-      assert.equal(await visible.isChecked(), false)
-      await visible.click()
-      await page
-        .getByRole('checkbox', {
-          name: /Показывать авторскую подборку/,
-          checked: true,
-        })
+      if (width === 320)
+        await page.addStyleTag({ content: 'html { font-size: 135%; }' })
+      const fits = async () =>
+        assert.equal(
+          await page.evaluate(() => {
+            const elements = [
+              document.documentElement,
+              ...document.querySelectorAll(
+                'dialog[open], dialog[open] .sheetbody',
+              ),
+            ]
+            return elements.every((el) => el.scrollWidth <= el.clientWidth + 1)
+          }),
+          true,
+        )
+      await fits()
+      const meals = page.locator('.meal-row')
+      assert.equal(
+        await page.getByRole('heading', { name: /8 дек/ }).count(),
+        0,
+      )
+      await meals
+        .filter({ hasText: 'Готовка за 7 декабря не подтверждена' })
         .waitFor()
-      await page.getByRole('button', { name: 'Закрыть', exact: true }).click()
-      await banner.waitFor()
+      await meals.filter({ hasText: 'Готовка не подтверждена' }).click()
+      await page.getByRole('button', { name: 'Заменить', exact: true }).click()
+      await fits()
+      const alternatives = page.getByRole('radio')
+      assert.equal(
+        await alternatives.first().getAttribute('value'),
+        'buckwheat',
+      )
+      await alternatives.first().check()
+      await page.getByText('10 декабря · Обед', { exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Сохранить замену' }).click()
+      await meals.filter({ hasText: 'Готовка не подтверждена' }).click()
+      await page
+        .getByRole('button', { name: 'Приготовили', exact: true })
+        .click()
+      await page.getByRole('dialog').waitFor({ state: 'hidden' })
+      assert.equal(await page.locator('.batch-warning').count(), 0)
+      await openRecipes()
+      const settings = page.getByRole('button', { name: 'Настройки дома' })
+      const banner = page.getByRole('heading', { name: preset.title })
+      assert.equal(await banner.count(), 0)
+      await settings.click()
+      await page.getByRole('button', { name: 'Подключить подборку' }).click()
+      await page.getByRole('dialog').waitFor({ state: 'hidden' })
+      await page
+        .getByRole('button', { name: /Авторский рецепт 1 ·? ?[0-9]+ порц/ })
+        .first()
+        .click()
+      await page.getByRole('button', { name: 'Изменить рецепт' }).click()
+      await page.getByLabel('Название').fill('Изменённый рецепт')
+      await page.getByRole('button', { name: 'Сохранить рецепт' }).click()
+      await page.getByRole('dialog').waitFor({ state: 'hidden' })
+      await settings.click()
+      await page.getByRole('button', { name: 'Убрать…', exact: true }).click()
+      await page.getByRole('button', { name: 'Выбрать всё' }).click()
+      assert.equal(
+        await page.getByRole('checkbox', { checked: true }).count(),
+        15,
+      )
+      await page.getByRole('button', { name: 'Снять выбор' }).click()
+      assert.equal(
+        await page.getByRole('checkbox', { checked: true }).count(),
+        0,
+      )
+      await page.getByRole('button', { name: 'Выбрать всё' }).click()
+      await page.getByRole('button', { name: 'Убрать выбранные (15)' }).click()
+      await page
+        .getByRole('dialog')
+        .getByText('Изменённый рецепт', { exact: true })
+        .waitFor()
+      await fits()
+      await page.getByRole('button', { name: 'Сохранить изменённые' }).click()
+      await page.getByRole('dialog').waitFor({ state: 'hidden' })
+      assert.equal(
+        view.doc.recipes.filter((r) => r.id.startsWith('offered-')).length,
+        1,
+      )
+      await settings.click()
+      await page.getByRole('button', { name: 'Убрать…', exact: true }).click()
+      await page.getByRole('button', { name: 'Выбрать всё' }).click()
+      await page.getByRole('button', { name: 'Убрать выбранные (1)' }).click()
+      await page
+        .getByRole('button', { name: 'Убрать вместе с правками' })
+        .click()
+      await page.getByRole('dialog').waitFor({ state: 'hidden' })
+      assert.equal(
+        view.doc.recipes.filter((r) => r.id.startsWith('offered-')).length,
+        0,
+      )
+      assert.equal(await banner.count(), 0)
       for (const screen of ['Покупки', 'Дела', 'Сегодня']) {
         await nav.getByRole('button', { name: screen, exact: true }).click()
         assert.ok(
@@ -148,7 +231,7 @@ for (const [width, height] of [
   })
 }
 
-test('iPhone WebKit date and meal controls fit on separate rows', async () => {
+test('iPhone WebKit keeps date, meal and replacement controls within the viewport', async () => {
   const safari = await webkit.launch()
   try {
     const page = await safari.newPage({
@@ -157,6 +240,7 @@ test('iPhone WebKit date and meal controls fit on separate rows', async () => {
       hasTouch: true,
       serviceWorkers: 'block',
     })
+    page.setDefaultTimeout(10000)
     await page.route('**/*', async (route) => {
       const url = new URL(route.request().url())
       if (url.hostname !== 'home.invalid') return route.abort()
@@ -196,6 +280,19 @@ test('iPhone WebKit date and meal controls fit on separate rows', async () => {
         .getByRole('dialog')
         .evaluate((el) => el.scrollWidth <= el.clientWidth),
     )
+    await page.getByRole('button', { name: 'Закрыть', exact: true }).click()
+    await page.locator('.meal-row').first().click()
+    await page.getByRole('button', { name: 'Заменить', exact: true }).click()
+    await page.setViewportSize({ width: 320, height: 740 })
+    await page.addStyleTag({ content: 'html {font-size: 150%}' })
+    await page.getByRole('radio').first().check()
+    assert.ok(
+      await page
+        .locator('.sheetbody')
+        .evaluate((el) => el.scrollWidth <= el.clientWidth),
+    )
+    await page.getByRole('button', { name: 'Сохранить замену' }).click()
+    await page.getByRole('dialog').waitFor({ state: 'hidden' })
   } finally {
     await safari.close()
   }

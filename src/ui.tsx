@@ -13,6 +13,7 @@ export function Icon({ name, size = 21 }: { name: string; size?: number }) {
     check: 'M4 12l5 5L20 6',
     book: 'M3 5q5-2 9 1 4-3 9-1v14q-5-2-9 1-4-3-9-1zM12 6v14',
     calendar: 'M3 6h18v14H3zM7 3v6m10-6v6M3 11h18',
+    warning: 'M12 3 2 21h20L12 3zM12 9v5m0 3v.2',
     snow: 'M12 2v20M3 7l18 10M3 17L21 7',
   }
   return (
@@ -51,6 +52,7 @@ export function Sheet({
   return (
     <dialog
       ref={ref}
+      aria-labelledby="sheet-title"
       onCancel={close}
       onClick={(e) => {
         if (e.target === e.currentTarget) close()
@@ -58,12 +60,12 @@ export function Sheet({
     >
       <section className="sheet">
         <div className="sheethead">
-          <h2>{title}</h2>
+          <h2 id="sheet-title">{title}</h2>
           <button className="icon" aria-label="Закрыть" onClick={close}>
             <Icon name="close" />
           </button>
         </div>
-        {children}
+        <div className="sheetbody">{children}</div>
       </section>
     </dialog>
   )
@@ -76,3 +78,91 @@ export const pretty = (
     new Date(date + 'T12:00:00Z'),
   )
 export const fd = (f: FormData, k: string) => String(f.get(k) || '').trim()
+
+export function Action({
+  variant = 'secondary',
+  children,
+  className = '',
+  ...props
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: 'secondary' | 'primary' | 'quiet' | 'danger'
+}) {
+  return (
+    <button
+      type="button"
+      className={['action', variant, className].filter(Boolean).join(' ')}
+      {...props}
+    >
+      {children}
+    </button>
+  )
+}
+
+export function PageHeader({
+  title,
+  children,
+}: {
+  title: string
+  children?: ReactNode
+}) {
+  return (
+    <div className="sectionhead">
+      <h1>{title}</h1>
+      {children}
+    </div>
+  )
+}
+
+export function Segments({
+  options,
+  value,
+  onChange,
+  label,
+}: {
+  options: string[]
+  value: string
+  onChange: (value: string) => void
+  label: string
+}) {
+  return (
+    <div className="tabs" role="group" aria-label={label}>
+      {options.map((option) => (
+        <button
+          key={option}
+          type="button"
+          aria-pressed={option === value}
+          onClick={() => onChange(option)}
+        >
+          {option}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export function Panel({ children }: { children: ReactNode }) {
+  return <div className="card">{children}</div>
+}
+
+export function FieldGrid({
+  children,
+  singleOnMobile = false,
+}: {
+  children: ReactNode
+  singleOnMobile?: boolean
+}) {
+  return (
+    <div className={singleOnMobile ? 'fields meal-date' : 'fields'}>
+      {children}
+    </div>
+  )
+}
+
+export function AddAction({ onClick }: { onClick: () => void }) {
+  return (
+    <Action variant="primary" className="compact" onClick={onClick}>
+      <Icon name="plus" size={16} />
+      Добавить
+    </Action>
+  )
+}

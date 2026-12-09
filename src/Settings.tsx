@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { rpc } from './backend'
 import type { Controls } from './types'
-import { fd } from './ui'
+import { fd, FieldGrid } from './ui'
 import { AccessSettings } from './AccessSettings'
 import { BackupSettings } from './BackupSettings'
 import { PersonalSettings } from './PersonalSettings'
@@ -106,7 +106,7 @@ export function Settings({ c, leave }: { c: Controls; leave: () => void }) {
           Часовой пояс дома
           <input name="tz" defaultValue={c.v.doc.tz} required />
         </label>
-        <div className="fields">
+        <FieldGrid>
           <label>
             Пуши с, час
             <input
@@ -129,7 +129,7 @@ export function Settings({ c, leave }: { c: Controls; leave: () => void }) {
               defaultValue={c.v.doc.quietEnd}
             />
           </label>
-        </div>
+        </FieldGrid>
         {c.v.members.length > 1 && (
           <label>
             Распределение нагрузки

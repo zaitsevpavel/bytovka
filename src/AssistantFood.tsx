@@ -1,3 +1,4 @@
+import { FieldGrid } from './ui'
 import { useEffect, useState } from 'react'
 import { db } from './backend'
 import { id, key, type Ingredient, type Recipe } from './domain'
@@ -240,7 +241,7 @@ export function AssistantFood({
                 {name}
               </label>
               {selected.includes(name) && (
-                <div className="fields">
+                <FieldGrid>
                   <label>
                     Остаток
                     <input
@@ -260,7 +261,7 @@ export function AssistantFood({
                       ))}
                     </select>
                   </label>
-                </div>
+                </FieldGrid>
               )}
             </div>
           ))}
