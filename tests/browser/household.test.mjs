@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { chromium } from 'playwright'
+import { chromium, webkit } from 'playwright'
 import { initial } from '../../src/domain.ts'
 
 let browser
@@ -33,10 +33,10 @@ for (const [width, height] of [
       doc,
       revision: 0,
     }
-    let granted = false
+    doc.excludedRecipes = [doc.recipes[0].id]
     let showPreset = true
     const preset = {
-      title: 'Тестовая подборка',
+      title: 'Авторская подборка',
       recipes: [{ ...doc.recipes[0], id: 'offered' }],
     }
     const session = {
@@ -53,15 +53,19 @@ for (const [width, height] of [
       const url = new URL(route.request().url())
       if (url.hostname.endsWith('.supabase.co')) {
         const name = url.pathname.split('/').pop()
+        if (name === 'bytovka_save') {
+          view.doc = route.request().postDataJSON().updated
+          view.revision++
+        }
         if (name === 'bytovka_set_preset_visibility')
           showPreset = route.request().postDataJSON().enabled
         const data =
-          name === 'bytovka_read'
+          name === 'bytovka_read' || name === 'bytovka_save'
             ? view
             : name === 'bytovka_personal'
               ? {
                   showPreset,
-                  preset: granted ? preset : null,
+                  preset,
                   lactoseFree: false,
                   bankOwner: false,
                 }
@@ -95,25 +99,38 @@ for (const [width, height] of [
         await nav.getByRole('button', { name: 'Еда' }).click()
         await page.getByRole('button', { name: 'Рецепты', exact: true }).click()
       }
+      await nav.getByRole('button', { name: 'Еда' }).click()
+      await page.getByRole('button', { name: 'Пожелания по блюдам' }).click()
+      const egg = page.getByRole('checkbox', { name: /Яичница с зеленью/ })
+      assert.equal(await egg.isChecked(), false)
+      await egg.check()
+      await page.getByRole('button', { name: 'Сохранить выбор' }).click()
+      await page.getByRole('dialog').waitFor({ state: 'hidden' })
+      await page.getByRole('button', { name: 'Пожелания по блюдам' }).click()
+      assert.equal(await egg.isChecked(), true)
+      await page.getByRole('button', { name: 'Закрыть', exact: true }).click()
       await openRecipes()
       const banner = page.getByRole('heading', { name: preset.title })
-      assert.equal(await banner.count(), 0)
-      granted = true
-      await page.reload()
-      await openRecipes()
       await banner.waitFor()
-      await page.getByRole('button', { name: 'Скрыть личную подборку' }).click()
+      await page
+        .getByRole('button', { name: 'Скрыть авторскую подборку' })
+        .click()
       await banner.waitFor({ state: 'hidden' })
       await page.reload()
       await openRecipes()
       await page.getByRole('button', { name: 'Настройки дома' }).click()
-      const visible = page.getByLabel('Показывать личную подборку', {
+      const visible = page.getByLabel('Показывать авторскую подборку', {
         exact: false,
       })
       await visible.waitFor()
       assert.equal(await visible.isChecked(), false)
       await visible.click()
-      await page.getByRole('checkbox', { name: /Показывать личную подборку/, checked: true }).waitFor()
+      await page
+        .getByRole('checkbox', {
+          name: /Показывать авторскую подборку/,
+          checked: true,
+        })
+        .waitFor()
       await page.getByRole('button', { name: 'Закрыть', exact: true }).click()
       await banner.waitFor()
       for (const screen of ['Покупки', 'Дела', 'Сегодня']) {
@@ -130,3 +147,56 @@ for (const [width, height] of [
     }
   })
 }
+
+test('iPhone WebKit date and meal controls fit on separate rows', async () => {
+  const safari = await webkit.launch()
+  try {
+    const page = await safari.newPage({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+      serviceWorkers: 'block',
+    })
+    await page.route('**/*', async (route) => {
+      const url = new URL(route.request().url())
+      if (url.hostname !== 'home.invalid') return route.abort()
+      const file = path.resolve(
+        'dist',
+        '.' + (url.pathname === '/' ? '/index.html' : url.pathname),
+      )
+      assert.ok(file.startsWith(path.resolve('dist') + '/'))
+      const types = {
+        '.js': 'application/javascript',
+        '.css': 'text/css',
+        '.html': 'text/html',
+      }
+      await route.fulfill({
+        body: await readFile(file),
+        contentType: types[path.extname(file)] || 'application/octet-stream',
+      })
+    })
+    await page.goto('https://home.invalid')
+    await page.getByRole('button', { name: 'Посмотреть пример' }).click()
+    await page
+      .getByRole('navigation')
+      .getByRole('button', { name: 'Еда' })
+      .click()
+    await page.getByRole('button', { name: 'Добавить', exact: true }).click()
+    const date = await page.locator('input[name=date]').boundingBox()
+    const meal = await page.locator('select[name=meal]').boundingBox()
+    assert.ok(
+      date &&
+        meal &&
+        date.y + date.height <= meal.y &&
+        date.x >= 0 &&
+        date.x + date.width <= 390,
+    )
+    assert.ok(
+      await page
+        .getByRole('dialog')
+        .evaluate((el) => el.scrollWidth <= el.clientWidth),
+    )
+  } finally {
+    await safari.close()
+  }
+})

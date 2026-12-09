@@ -2,12 +2,18 @@ import { useEffect, useState } from 'react'
 import { humanError, rpc } from './backend'
 import type { Recipe } from './domain'
 import type { Controls } from './types'
+import {
+  collectionRows,
+  connectCollection,
+  removeLibraryRecipes,
+} from './collection'
 import { Icon } from './ui'
 
 type Preset = { title: string; recipes: Recipe[] }
 type Profile = {
   lactoseFree: boolean
   preset: Preset | null
+  legacyCollection?: boolean
   showPreset: boolean
   bankOwner: boolean
 }
@@ -68,6 +74,70 @@ export function usePersonal(c: Controls) {
   return { profile, error }
 }
 
+function RemoveCollection({
+  c,
+  recipes,
+  legacy,
+}: {
+  c: Controls
+  recipes: Recipe[]
+  legacy?: boolean
+}) {
+  const rows = collectionRows(c.v.doc, recipes, legacy)
+  const [picked, setPicked] = useState(
+    () =>
+      new Set(
+        rows.filter((r) => !r.edited && !r.legacy).map((r) => r.recipe.id),
+      ),
+  )
+  return (
+    <section className="stack">
+      <p>
+        Выберите блюда, которые хотите убрать из библиотеки дома. Уже
+        запланированные приёмы пищи сохранятся.
+      </p>
+      {rows.map(({ recipe, legacy, edited }) => (
+        <label key={recipe.id} className="draftcheck collection-choice">
+          <input
+            type="checkbox"
+            checked={picked.has(recipe.id)}
+            onChange={(e) => {
+              const next = new Set(picked)
+              if (e.target.checked) next.add(recipe.id)
+              else next.delete(recipe.id)
+              setPicked(next)
+            }}
+          />
+          <span>
+            {recipe.title}
+            {edited && (
+              <small className="danger">
+                Рецепт изменён. При удалении правки будут потеряны.
+              </small>
+            )}
+            {legacy && (
+              <small>
+                Совпадает с подборкой. История подключения неизвестна.
+              </small>
+            )}
+          </span>
+        </label>
+      ))}
+      <button
+        disabled={!picked.size}
+        onClick={async () => {
+          if (await c.save((h) => removeLibraryRecipes(h, picked))) {
+            c.close()
+            c.notify('Выбранные рецепты убраны из библиотеки.')
+          }
+        }}
+      >
+        Убрать выбранные ({picked.size})
+      </button>
+    </section>
+  )
+}
+
 export function PersonalSettings({ c }: { c: Controls }) {
   const { profile, error } = usePersonal(c)
   const [busy, wait] = useState(false)
@@ -110,9 +180,30 @@ export function PersonalSettings({ c }: { c: Controls }) {
                 checked={profile.showPreset}
                 onChange={(e) => setVisible(e.target.checked)}
               />
-              Показывать личную подборку в рецептах
+              Показывать авторскую подборку в рецептах
             </label>
           )}
+          {profile.preset &&
+            collectionRows(
+              c.v.doc,
+              profile.preset.recipes,
+              profile.legacyCollection,
+            ).length > 0 && (
+              <button
+                onClick={() =>
+                  c.show(
+                    'Убрать блюда подборки',
+                    <RemoveCollection
+                      c={c}
+                      recipes={profile.preset!.recipes}
+                      legacy={profile.legacyCollection}
+                    />,
+                  )
+                }
+              >
+                Убрать блюда подборки из библиотеки
+              </button>
+            )}
         </>
       ) : (
         <p role="status">
@@ -139,9 +230,7 @@ export function PresetLibrary({ c }: { c: Controls }) {
     wait(true)
     try {
       const ok = await c.save((h) => {
-        for (const recipe of preset.recipes)
-          if (!h.recipes.some((r) => r.id === recipe.id))
-            h.recipes.push(structuredClone(recipe))
+        connectCollection(h, preset.recipes, profile?.legacyCollection)
         if (onlyPreset) {
           const included = new Set(preset.recipes.map((r) => r.id))
           h.excludedRecipes = h.recipes
@@ -161,15 +250,15 @@ export function PresetLibrary({ c }: { c: Controls }) {
         <button
           className="icon"
           disabled={saving}
-          aria-label="Скрыть личную подборку"
+          aria-label="Скрыть авторскую подборку"
           onClick={() => setVisible(false)}
         >
           <Icon name="close" size={18} />
         </button>
       </div>
       <p>
-        {preset.recipes.length} рецептов в личной подборке. После подключения
-        блюда появятся в библиотеке вашего дома.
+        Подборка рецептов от создателя приложения. После подключения блюда
+        появятся в библиотеке вашего дома.
       </p>
       {missing.length > 0 && (
         <label className="draftcheck">

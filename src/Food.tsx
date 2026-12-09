@@ -31,6 +31,8 @@ import { Icon, fd, pretty } from './ui'
 import type { Controls } from './types'
 import { db } from './backend'
 import { PresetLibrary, usePersonal } from './PersonalSettings'
+import { importedParts, recipeSections, recipeText } from './recipeText'
+import { collectionRows, removeLibraryRecipes } from './collection'
 import { adaptDairy } from './diet'
 import { AssistantFood } from './AssistantFood'
 export async function shopApi(action: string, data: Record<string, unknown>) {
@@ -46,6 +48,7 @@ export async function shopApi(action: string, data: Record<string, unknown>) {
 }
 function RecipeEditor({ c, recipe }: { c: Controls; recipe?: Recipe }) {
   const [err, fail] = useState('')
+  const sections = recipe && recipeSections(recipe)
   return (
     <form
       onSubmit={async (e) => {
@@ -66,17 +69,20 @@ function RecipeEditor({ c, recipe }: { c: Controls; recipe?: Recipe }) {
             frequency: f.has('rare') ? 'редко' : undefined,
             fresh: f.has('fresh'),
             steps: fd(f, 'steps'),
+            ...(fd(f, 'notes') && { ingredientNotes: fd(f, 'notes') }),
             source: recipe?.source,
             meals: f.getAll('meals').map(String) as Meal[],
           }
           for (const item of r.items) {
             const previous = recipe?.items.find((i) => key(i) === key(item))
+            if (previous?.group) item.group = previous.group
             if (previous?.alternatives)
               item.alternatives = previous.alternatives
           }
           if (new Set(r.items.map(key)).size !== r.items.length)
             throw Error('Объедините повторяющийся ингредиент в одну строку.')
-          if (!r.items.length) throw Error('Добавьте хотя бы один ингредиент.')
+          if (!r.items.length && !r.ingredientNotes)
+            throw Error('Добавьте хотя бы один ингредиент.')
           if (
             await c.save((h) => {
               const i = h.recipes.findIndex((x) => x.id === r.id)
@@ -114,7 +120,7 @@ function RecipeEditor({ c, recipe }: { c: Controls; recipe?: Recipe }) {
         Ингредиенты, по одному в строке
         <textarea
           name="items"
-          required
+          required={!sections?.notes}
           rows={4}
           placeholder={'Рис 300 г\nЯйца 2 шт'}
           defaultValue={recipe?.items
@@ -164,9 +170,15 @@ function RecipeEditor({ c, recipe }: { c: Controls; recipe?: Recipe }) {
           </label>
         ))}
       </fieldset>
+      {sections?.notes && (
+        <label>
+          Дополнительные ингредиенты
+          <textarea name="notes" rows={4} defaultValue={sections.notes} />
+        </label>
+      )}
       <label>
         Как готовить
-        <textarea name="steps" rows={3} defaultValue={recipe?.steps} />
+        <textarea name="steps" rows={3} defaultValue={sections?.steps} />
       </label>
       {err && <p role="alert">{err}</p>}
       <button className="primary">Сохранить рецепт</button>
@@ -299,7 +311,7 @@ function SlotEditor({
           c.close()
       }}
     >
-      <div className="fields">
+      <div className="fields meal-date">
         <label>
           День
           <input
@@ -377,7 +389,7 @@ function SlotEditor({
       )}
       <div className="fields">
         <label>
-          Порций на этот приём
+          Порций на приём
           <input
             type="number"
             name="servings"
@@ -389,7 +401,7 @@ function SlotEditor({
         </label>
         {source === 'new' && recipe && (
           <label>
-            Приготовить всего
+            Всего порций
             <input
               key={recipe?.id}
               type="number"
@@ -510,12 +522,14 @@ function RecipeView({
   slot?: Slot
 }) {
   const h = c.v.doc
+  const { profile: personal } = usePersonal(c)
   const [freezerError, failFreezer] = useState('')
   const root =
     slot && h.slots.find((s) => s.batch === slot.batch && s.mode === 'Готовить')
   const owner =
     c.v.members.length > 1 && c.v.members.find((m) => m.id === slot?.cook)?.name
   const items = slot ? portionItems(slot) : r.items
+  const sections = recipeSections(r)
   const balance = root && batchBalance(h.slots, root)
   const week = monday(date)
   const excluded = h.excludedRecipes?.includes(r.id) ?? false
@@ -530,7 +544,14 @@ function RecipeView({
       </p>
       <h3>{slot ? 'На этот приём пищи' : 'Ингредиенты'}</h3>
       <ul className="ingredient">
-        {items.map((i, n) => (
+        {items.flatMap((i, n) => [
+          ...(i.group && i.group !== items[n - 1]?.group
+            ? [
+                <li key={'group' + n}>
+                  <b>{i.group}</b>
+                </li>,
+              ]
+            : []),
           <li key={n}>
             <span>
               {i.name}
@@ -539,8 +560,16 @@ function RecipeView({
             <strong>
               {displayQty(i.qty)} {i.unit}
             </strong>
-          </li>
-        ))}
+          </li>,
+        ])}
+        {sections.notes
+          .split('\n')
+          .filter(Boolean)
+          .map((text, n) => (
+            <li key={'note' + n}>
+              {text.endsWith(':') ? <b>{text}</b> : text}
+            </li>
+          ))}
       </ul>
       {slot?.mode === 'Готовить' && slot.yield !== slot.servings && (
         <details>
@@ -564,7 +593,18 @@ function RecipeView({
         </>
       )}
       <h3>Как готовить</h3>
-      <p className="prose">{r.steps || 'Шаги пока не добавлены.'}</p>
+      {sections.steps ? (
+        <ol className="recipe-steps">
+          {sections.steps
+            .split(/\n+/)
+            .filter(Boolean)
+            .map((step, i) => (
+              <li key={i}>{step}</li>
+            ))}
+        </ol>
+      ) : (
+        <p>Шаги пока не добавлены.</p>
+      )}
       {r.source && (
         <a href={r.source} target="_blank" rel="noreferrer">
           Открыть оригинал рецепта
@@ -767,8 +807,9 @@ function RecipeView({
               {excluded ? 'Вернуть в рацион' : 'Исключить из рациона'}
             </button>
             <small>
-              Выбор рациона действует при составлении новых меню.
-              Запланированные блюда можно менять по неделям.
+              Блюдо останется в вашей библиотеке рецептов. При составлении меню
+              оно будет предлагаться только на те недели, для которых вы
+              отметите его в «Пожеланиях по блюдам».
             </small>
             <button
               onClick={() =>
@@ -779,10 +820,22 @@ function RecipeView({
             </button>
             <button
               onClick={async () => {
+                const row = collectionRows(
+                  h,
+                  personal?.preset?.recipes ?? [],
+                  personal?.legacyCollection,
+                ).find((x) => x.recipe.id === r.id)
                 if (
-                  await c.save((h) => {
-                    h.recipes = h.recipes.filter((x) => x.id !== r.id)
-                  })
+                  (!personal || row?.edited) &&
+                  !window.confirm(
+                    row?.edited
+                      ? 'Вы изменили этот рецепт. При удалении правки будут потеряны. Убрать его из библиотеки?'
+                      : 'Не удалось сверить рецепт с подборкой. При удалении ваши правки будут потеряны. Продолжить?',
+                  )
+                )
+                  return
+                if (
+                  await c.save((h) => removeLibraryRecipes(h, new Set([r.id])))
                 )
                   c.close()
               }}
@@ -837,40 +890,21 @@ function ExternalRecipes({ c }: { c: Controls }) {
             </p>
             <button
               onClick={() => {
-                const items = (x.ingredients || [])
-                  .map((i: any) => {
-                    try {
-                      return ingredients(i.name + ' ' + i.quantity)[0]
-                    } catch {
-                      return null
-                    }
-                  })
+                const parts = importedParts(x.ingredients ?? [])
+                const steps = (x.steps ?? [])
+                  .map((s: { text?: string }) => recipeText(s.text))
                   .filter(Boolean)
-                const steps = (x.steps || []).map((i: any) => i.text).join('\n')
-                const unresolved = (x.ingredients || []).filter((i: any) => {
-                  try {
-                    ingredients(i.name + ' ' + i.quantity)
-                    return false
-                  } catch {
-                    return true
-                  }
-                })
-                const note = unresolved.length
-                  ? '\nУточнить количество: ' +
-                    unresolved
-                      .map((i: any) => i.name + ' ' + i.quantity)
-                      .join(', ')
-                  : ''
+                  .join('\n')
                 c.show(
                   'Сохранить рецепт',
                   <RecipeEditor
                     c={c}
                     recipe={{
                       id: id(),
-                      title: x.name,
+                      title: recipeText(x.name),
                       servings: Number(x.portions) || 2,
-                      items,
-                      steps: steps + note,
+                      ...parts,
+                      steps,
                       source: x.url,
                     }}
                   />,
@@ -982,7 +1016,7 @@ function WeekDraft({ c, week }: { c: Controls; week: string }) {
 function WeekRecipes({ c, week }: { c: Controls; week: string }) {
   const h = c.v.doc
   const eligible = h.recipes
-  const excluded = h.weekExcludedRecipes?.[week] ?? []
+  const selected = new Set(availableRecipes(h, week).map((r) => r.id))
   return (
     <form
       onSubmit={async (e) => {
@@ -994,7 +1028,7 @@ function WeekRecipes({ c, week }: { c: Controls; week: string }) {
           await c.save((d) => {
             for (const recipe of eligible) {
               const omit = !picks.has(recipe.id)
-              if (excluded.includes(recipe.id) !== omit)
+              if (selected.has(recipe.id) === omit)
                 changeWeekRecipe(d, week, recipe.id, omit, c.day)
             }
           })
@@ -1008,17 +1042,17 @@ function WeekRecipes({ c, week }: { c: Controls; week: string }) {
         сохранятся.
       </p>
       <fieldset>
-        <legend>Блюда в меню недели</legend>
+        <legend>Можно предложить на этой неделе</legend>
         {eligible.map((r) => (
           <label className="draftcheck" key={r.id}>
             <input
               type="checkbox"
               name="recipe"
               value={r.id}
-              defaultChecked={!excluded.includes(r.id)}
+              defaultChecked={selected.has(r.id)}
             />{' '}
             {r.title}
-            {h.excludedRecipes?.includes(r.id) ? ' · вне рациона' : ''}
+            {h.excludedRecipes?.includes(r.id) ? ' · обычно вне рациона' : ''}
           </label>
         ))}
       </fieldset>
@@ -1084,10 +1118,10 @@ export function Food({ c }: { c: Controls }) {
             <button
               disabled={plus(week, 6) < c.day}
               onClick={() =>
-                c.show('Блюда на неделю', <WeekRecipes c={c} week={week} />)
+                c.show('Пожелания по блюдам', <WeekRecipes c={c} week={week} />)
               }
             >
-              Блюда недели
+              Пожелания по блюдам
             </button>
             <button
               disabled={plus(week, 6) < c.day}
