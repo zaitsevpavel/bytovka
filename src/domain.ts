@@ -373,6 +373,46 @@ export function changeWeekRecipe(
   h.weekExcludedRecipes = { ...h.weekExcludedRecipes, [start]: excluded }
 }
 
+export function weekDraftIds(h: Home, week: string, today: string) {
+  const ids = new Set<string>()
+  if (h.approved.includes(week)) return ids
+  const end = plus(week, 7)
+  const retainedBatches = new Set<string>()
+  const approvedCooks = new Set(
+    h.slots
+      .filter(
+        (s) =>
+          s.mode === 'Готовить' &&
+          !s.cooked &&
+          h.approved.includes(monday(s.date)),
+      )
+      .map((s) => s.batch),
+  )
+  for (const s of h.slots) {
+    const finished = s.mode === 'Готовить' ? s.cooked : s.served
+    if (
+      s.date >= week &&
+      s.date >= today &&
+      s.date < end &&
+      !finished &&
+      !approvedCooks.has(s.batch)
+    ) {
+      ids.add(s.id)
+    } else {
+      retainedBatches.add(s.batch)
+    }
+  }
+  // Keep the cook when a serving outside the reset still needs its batch.
+  for (const s of h.slots) {
+    if (s.mode === 'Готовить' && retainedBatches.has(s.batch)) ids.delete(s.id)
+  }
+  return ids
+}
+
+export function resetWeekDraft(h: Home, week: string, today: string) {
+  removeSlots(h, weekDraftIds(h, week, today), undefined, today)
+}
+
 export function removeSlots(
   h: Home,
   ids: Set<string>,
