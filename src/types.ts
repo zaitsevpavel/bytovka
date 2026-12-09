@@ -7,7 +7,11 @@ export type Controls = {
   demo: boolean
   save: (edit: (h: Home) => void) => Promise<boolean>
   notify: (s: string) => void
-  show: (title: string, node: ReactNode) => void
+  show: (
+    title: string,
+    node: ReactNode | ((current: Controls) => ReactNode),
+    dismiss?: () => void,
+  ) => void
   close: () => void
   refresh: () => Promise<void>
 }

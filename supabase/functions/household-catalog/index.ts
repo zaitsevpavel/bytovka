@@ -105,28 +105,55 @@ Deno.serve(async (req) => {
     if (b.action === 'recipes') source = 'vkusvill'
     if (['nearest', 'products', 'unit', 'product', 'cart'].includes(b.action))
       source = 'lenta'
-    if (
-      b.action === 'nearest' &&
-      Number.isFinite(b.lat) &&
-      Number.isFinite(b.lon) &&
-      Math.abs(b.lat) <= 90 &&
-      Math.abs(b.lon) <= 180
-    ) {
-      const url = new URL(
-        'https://integration.api.lenta.com/v1/stores/nearest/hub',
+    if (b.action === 'nearest') {
+      const byLocation =
+        Number.isFinite(b.lat) &&
+        Number.isFinite(b.lon) &&
+        Math.abs(b.lat) <= 90 &&
+        Math.abs(b.lon) <= 180
+      const nearAddress = String(b.nearAddress || '')
+        .trim()
+        .slice(0, 240)
+      if (!byLocation && !nearAddress && (!q || !String(b.city || '').trim()))
+        return reply({ error: 'Укажите город и улицу.' }, 400)
+      const address =
+        nearAddress ||
+        [
+          String(b.city || '')
+            .trim()
+            .slice(0, 80),
+          q,
+        ]
+          .filter(Boolean)
+          .join(', ')
+      const result = await tool(
+        'https://mcp.lenta.com/mcp',
+        'storefront_resolve_store',
+        byLocation ? { latitude: b.lat, longitude: b.lon } : { address },
       )
-      url.search = new URLSearchParams({
-        latitude: String(b.lat),
-        longitude: String(b.lon),
-        retailBrand: 'lo',
-      }).toString()
-      const r = await json(url.href)
+      const response = JSON.parse(result.content[0].text)
+      if (!response.ok)
+        return reply({ error: 'Адрес не найден. Уточните город и улицу.' }, 422)
       return reply({
-        stores: (r.hubs || []).slice(0, 6).map((x: any) => ({
-          id: x.id,
-          name: x.name,
-          address: x.address || '',
-        })),
+        addressUsed: response.data?.addressUsed,
+        stores: (response.data?.hubs || [])
+          .filter(
+            (hub: any) =>
+              /^\d{1,8}$/.test(String(hub.aliasId)) &&
+              hub.address &&
+              !['alco', 'zoo'].includes(hub.format),
+          )
+          .sort(
+            (a: any, b: any) =>
+              (a.distance ?? Infinity) - (b.distance ?? Infinity),
+          )
+          .map((hub: any) => ({
+            id: String(hub.aliasId),
+            name: String(hub.name || hub.address),
+            address: String(hub.address),
+            format: hub.format,
+            distance: hub.distance,
+          })),
       })
     }
     if (b.action === 'products' && q && /^\d{1,8}$/.test(store)) {
@@ -212,6 +239,11 @@ Deno.serve(async (req) => {
           id: x.id,
           name: x.name,
           url: safeUrl(x.url, 'vkusvill.ru'),
+          image: safeUrl(x.image, 'vkusvill.ru'),
+          description:
+            typeof x.description === 'string'
+              ? x.description.slice(0, 1500)
+              : '',
           portions: x.portions,
           ingredients: x.ingredients,
           steps: x.steps,

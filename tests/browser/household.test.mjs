@@ -68,6 +68,26 @@ for (const [width, height] of [
       const url = new URL(route.request().url())
       if (url.hostname.endsWith('.supabase.co')) {
         const name = url.pathname.split('/').pop()
+        if (
+          name === 'household-catalog' &&
+          route.request().postDataJSON().action === 'recipes'
+        )
+          return route.fulfill({
+            json: {
+              items: [
+                {
+                  id: 'fish',
+                  name: 'Рыба с рисом',
+                  url: 'https://vkusvill.ru/media/recipes/fish.html',
+                  image: 'https://vkusvill.ru/upload/fish.webp',
+                  description: 'Запечённая рыба с лимоном.',
+                  portions: 2,
+                  steps: [{ text: 'Запеките рыбу.' }],
+                  ingredients: [{ name: 'Рыба', quantity: '300 г' }],
+                },
+              ],
+            },
+          })
         if (name === 'bytovka_save') {
           view.doc = route.request().postDataJSON().updated
           view.revision++
@@ -147,6 +167,19 @@ for (const [width, height] of [
         .filter({ hasText: 'Готовка за 7 декабря не подтверждена' })
         .waitFor()
       await meals.filter({ hasText: 'Готовка не подтверждена' }).click()
+      const editComposition = page.getByRole('button', {
+        name: 'Изменить состав на этот день',
+      })
+      await editComposition.click()
+      await page.getByRole('checkbox').first().uncheck()
+      await page.getByRole('button', { name: 'Закрыть', exact: true }).click()
+      await editComposition.click()
+      assert.equal(await page.getByRole('checkbox').first().isChecked(), true)
+      await page.getByRole('checkbox').first().uncheck()
+      await page.getByRole('button', { name: 'Сохранить состав' }).click()
+      await editComposition.click()
+      assert.equal(await page.getByRole('checkbox').first().isChecked(), false)
+      await page.getByRole('button', { name: 'Закрыть', exact: true }).click()
       await page.getByRole('button', { name: 'Заменить', exact: true }).click()
       await fits()
       const alternatives = page.getByRole('radio')
@@ -155,15 +188,42 @@ for (const [width, height] of [
         'buckwheat',
       )
       await alternatives.first().check()
+      await page
+        .locator('.recipe-preview')
+        .getByText(/Гречка, Грибы/)
+        .waitFor()
       await page.getByText('10 декабря · Обед', { exact: true }).waitFor()
       await page.getByRole('button', { name: 'Сохранить замену' }).click()
       await meals.filter({ hasText: 'Готовка не подтверждена' }).click()
       await page
         .getByRole('button', { name: 'Приготовили', exact: true })
         .click()
+      await page.getByRole('button', { name: 'Не готовили' }).click()
+      await page
+        .getByRole('button', { name: 'Приготовили', exact: true })
+        .click()
+      await page.getByRole('button', { name: 'Закрыть', exact: true }).click()
       await page.getByRole('dialog').waitFor({ state: 'hidden' })
       assert.equal(await page.locator('.batch-warning').count(), 0)
       await openRecipes()
+      if (width === 390) {
+        await page
+          .getByRole('button', { name: 'Найти рецепт во ВкусВилле' })
+          .click()
+        await page.getByLabel('Поиск во ВкусВилле').fill('рыба')
+        await page.getByRole('button', { name: 'Искать', exact: true }).click()
+        await page.getByRole('button', { name: 'В библиотеку' }).click()
+        await page.getByRole('button', { name: 'Сохранить рецепт' }).click()
+        await page.getByRole('button', { name: /Рыба с рисом/ }).click()
+        await page
+          .getByText('Запечённая рыба с лимоном.', { exact: true })
+          .waitFor()
+        assert.equal(
+          await page.locator('.recipe-photo').getAttribute('src'),
+          'https://vkusvill.ru/upload/fish.webp',
+        )
+        await page.getByRole('button', { name: 'Закрыть', exact: true }).click()
+      }
       const settings = page.getByRole('button', { name: 'Настройки дома' })
       const banner = page.getByRole('heading', { name: preset.title })
       assert.equal(await banner.count(), 0)

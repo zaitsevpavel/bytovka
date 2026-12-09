@@ -53,7 +53,10 @@ export function Sheet({
     <dialog
       ref={ref}
       aria-labelledby="sheet-title"
-      onCancel={close}
+      onCancel={(e) => {
+        e.preventDefault()
+        close()
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) close()
       }}
@@ -164,5 +167,30 @@ export function AddAction({ onClick }: { onClick: () => void }) {
       <Icon name="plus" size={16} />
       Добавить
     </Action>
+  )
+}
+
+export function Confirm({
+  message,
+  accept,
+  cancel,
+  children,
+}: {
+  message: string
+  accept: () => void
+  cancel: () => void
+  children?: ReactNode
+}) {
+  return (
+    <section className="stack">
+      <p>{message}</p>
+      {children}
+      <div className="actions">
+        <Action onClick={cancel}>Отмена</Action>
+        <Action variant="primary" onClick={accept}>
+          Да
+        </Action>
+      </div>
+    </section>
   )
 }

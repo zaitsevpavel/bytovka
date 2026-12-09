@@ -33,6 +33,7 @@ test('после присоединения второго участника д
 test('уборка после приготовления в одиночку достаётся повару один раз', () => {
   const home = initial('Europe/Moscow')
   const slot = newSlot(day, 'Ужин', home.recipes[1], 1, 'one')
+  home.cleanupAfterCooking = true
   home.slots = [slot]
   cookBatch(home, slot, 'one', day, '')
   cookBatch(home, slot, 'one', day, '')

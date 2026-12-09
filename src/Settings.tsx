@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { rpc } from './backend'
+import { useEffect, useState } from 'react'
+import { humanError, rpc } from './backend'
 import type { Controls } from './types'
 import { fd, FieldGrid } from './ui'
 import { AccessSettings } from './AccessSettings'
@@ -13,6 +13,98 @@ function bytes(input: string) {
     (s) => s.charCodeAt(0),
   )
 }
+function LeaveDevice({
+  leave,
+  close,
+}: {
+  leave: () => void
+  close: () => void
+}) {
+  const [message, setMessage] = useState('')
+  const [busy, wait] = useState(false)
+  const [hasOther, setHasOther] = useState(false)
+  const [checkedOther, checkOther] = useState(false)
+  useEffect(() => {
+    let active = true
+    rpc<{ devices: { current: boolean }[] }>('access')
+      .then((access) => {
+        if (active)
+          setHasOther(!!access?.devices?.some((device) => !device.current))
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault()
+        const code = fd(new FormData(e.currentTarget), 'recovery')
+        wait(true)
+        try {
+          if (
+            (hasOther && checkedOther) ||
+            (await rpc<boolean>('check_recovery', { code }))
+          )
+            await leave()
+          else
+            setMessage(
+              'Код не подходит. Вернитесь в настройки, получите новый код и сохраните его.',
+            )
+        } catch (error) {
+          setMessage(humanError(error))
+        } finally {
+          wait(false)
+        }
+      }}
+    >
+      <p>
+        Дом и общие данные сохранятся на сервере. На этом устройстве завершится
+        сеанс и будет очищена локальная копия. Чтобы вернуться под своим именем,
+        понадобится действующий код восстановления.
+      </p>
+      <p>
+        Перед выходом вставьте код из вашего хранилища. Проверка не расходует
+        код. Если вы его не сохранили, нажмите «Отмена» и получите новый в
+        разделе «Доступ к дому».
+      </p>
+      {hasOther && (
+        <label className="draftcheck">
+          <input
+            type="checkbox"
+            checked={checkedOther}
+            onChange={(e) => checkOther(e.target.checked)}
+          />
+          Я проверил, что мой профиль открыт на другом устройстве
+        </label>
+      )}
+      {!checkedOther && (
+        <label>
+          Сохранённый код восстановления
+          <input
+            type="password"
+            name="recovery"
+            required
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+          />
+        </label>
+      )}
+      {message && <p role="alert">{message}</p>}
+      <div className="actions">
+        <button type="button" disabled={busy} onClick={close}>
+          Отмена
+        </button>
+        <button disabled={busy}>
+          {checkedOther ? 'Выйти' : 'Проверить код и выйти'}
+        </button>
+      </div>
+    </form>
+  )
+}
+
 export function Settings({ c, leave }: { c: Controls; leave: () => void }) {
   const [msg, set] = useState(''),
     [working, wait] = useState(false)
@@ -93,6 +185,7 @@ export function Settings({ c, leave }: { c: Controls; leave: () => void }) {
           }
           if (
             await c.save((h) => {
+              h.cleanupAfterCooking = f.has('cleanup')
               h.tz = tz
               h.quietStart = start
               h.quietEnd = end
@@ -102,6 +195,14 @@ export function Settings({ c, leave }: { c: Controls; leave: () => void }) {
             c.close()
         }}
       >
+        <label className="draftcheck">
+          <input
+            type="checkbox"
+            name="cleanup"
+            defaultChecked={!!c.v.doc.cleanupAfterCooking}
+          />
+          После готовки добавлять дело «Убрать кухню и помыть посуду»
+        </label>
         <label>
           Часовой пояс дома
           <input name="tz" defaultValue={c.v.doc.tz} required />
@@ -149,7 +250,20 @@ export function Settings({ c, leave }: { c: Controls; leave: () => void }) {
       )}
       {msg && <p role="status">{msg}</p>}
       {!c.demo && <BackupSettings c={c} />}
-      <button className="text" onClick={leave}>
+      <button
+        className="text"
+        onClick={() => {
+          const back = () =>
+            c.show('Дом и участники', <Settings c={c} leave={leave} />)
+          if (c.demo) leave()
+          else
+            c.show(
+              'Выйти на этом устройстве?',
+              <LeaveDevice leave={leave} close={back} />,
+              back,
+            )
+        }}
+      >
         {c.demo ? 'Закрыть пример' : 'Выйти на этом устройстве'}
       </button>
     </>
