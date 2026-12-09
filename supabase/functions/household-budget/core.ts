@@ -148,6 +148,7 @@ export async function budget(request: RequestData, source: Source) {
       options: rows.map((a) => ({
         key: a.key,
         name: a.name,
+        amount: a.amount,
         previous: a.id === c.selected,
       })),
     }

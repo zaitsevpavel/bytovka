@@ -3,6 +3,7 @@ dist/
 .env*
 !.env.example
 .local/
+.codex/config.toml
 PREREQUISITES.md
 IMPLEMENTATION_PLAN.md
 docs/egress.md
