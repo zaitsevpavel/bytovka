@@ -8,7 +8,7 @@ type State = {
   linked: boolean
   shared: boolean
   version: number
-  options?: { key: string; name: string; previous: boolean }[]
+  options?: { key: string; name: string; previous: boolean; amount?: number }[]
   enough?: boolean | null
   amount?: number
   checkedAt?: string
@@ -80,17 +80,21 @@ export function Budget({
     setManual('')
   }, [c.v.me, c.v.home])
   useEffect(() => {
-    if (!state?.checkedAt) return
-    const timer = setTimeout(expire, 180_000)
+    if (!state?.checkedAt && !state?.options) return
+    const clear = () => {
+      expire()
+      set((s) => s && { ...s, options: undefined })
+    }
+    const timer = setTimeout(clear, 180_000)
     const hide = () => {
-      if (document.hidden) expire()
+      if (document.hidden) clear()
     }
     document.addEventListener('visibilitychange', hide)
     return () => {
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', hide)
     }
-  }, [state?.checkedAt])
+  }, [state?.checkedAt, state?.options])
   const run = async (action: string, params: Record<string, unknown> = {}) => {
     const current = ++epoch.current
     expire()
@@ -104,7 +108,7 @@ export function Budget({
         ...params,
       })
       if (current === epoch.current) {
-        set(next)
+        set(document.hidden ? { ...next, options: undefined, amount: undefined } : next)
         if (next.options?.length === 0)
           say('Доступных рублёвых дебетовых счетов нет.')
       }
@@ -127,13 +131,15 @@ export function Budget({
       ? 'На товары хватает. Доставка и сборы уточняются в магазине.'
       : 'На выбранные товары не хватает.'
   return (
-    <section className="card">
-      <h3>Бюджет закупки</h3>
-      <p>
-        {totalMinor === null
-          ? 'Стоимость товаров станет известна после подбора цен и упаковок.'
-          : 'Товары на ' + rub(totalMinor)}
-      </p>
+    <section className="card store budget stack">
+      <div>
+        <h3>Бюджет закупки</h3>
+        <p>
+          {totalMinor === null
+            ? 'Стоимость товаров появится после подбора цен.'
+            : 'Товары на ' + rub(totalMinor)}
+        </p>
+      </div>
       <label>
         Мой бюджет, ₽
         <input
@@ -150,36 +156,71 @@ export function Budget({
         <p>{result(Math.round(Number(parsed) * 100) >= totalMinor)}</p>
       )}
       {state?.owner && (
-        <div className="stack">
-          <button disabled={busy} onClick={() => run('options')}>
-            {state.linked
-              ? 'Сменить банковский счёт'
-              : 'Выбрать банковский счёт'}
-          </button>
-          {state.options?.map((o) => (
+        <div className="budget-bank stack">
+          <div className="actions">
             <button
-              key={o.key}
               disabled={busy}
-              onClick={() => run('select', { selection: o.key })}
+              onClick={() =>
+                state.options
+                  ? set({ ...state, options: undefined })
+                  : run('options')
+              }
+              aria-expanded={!!state.options}
             >
-              {o.name}
-              {o.previous ? ' · выбран ранее' : ''}
+              {state.options
+                ? 'Закрыть список счетов'
+                : state.linked
+                  ? 'Сменить счёт'
+                  : 'Выбрать счёт'}
             </button>
-          ))}
+            {state.configured && (
+              <button
+                disabled={busy}
+                onClick={() => {
+                  setReveal(false)
+                  run('disconnect')
+                }}
+              >
+                Отключить счёт
+              </button>
+            )}
+          </div>
+          {!!state.options?.length && (
+            <div className="stack" role="group" aria-label="Банковские счета">
+              {state.options.map((o) => (
+                <button
+                  className="budget-account"
+                  key={o.key}
+                  disabled={busy}
+                  onClick={() => run('select', { selection: o.key })}
+                >
+                  <span>
+                    {o.name}
+                    {o.previous && (
+                      <small>{state.linked ? 'Текущий счёт' : 'Выбран ранее'}</small>
+                    )}
+                  </span>
+                  {typeof o.amount === 'number' && (
+                    <strong>{rub(o.amount)}</strong>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
           {state.linked && (
             <>
               {c.v.members.length > 1 && (
-                <label>
+                <label className="draftcheck">
                   <input
                     type="checkbox"
                     checked={state.shared}
                     disabled={busy}
                     onChange={(e) => run('share', { share: e.target.checked })}
-                  />{' '}
-                  Показывать дому, хватает ли денег на проверенную корзину
+                  />
+                  Сообщать участникам дома, хватает ли денег на корзину
                 </label>
               )}
-              <label>
+              <label className="draftcheck">
                 <input
                   type="checkbox"
                   checked={reveal}
@@ -188,28 +229,19 @@ export function Budget({
                     setReveal(e.target.checked)
                     expire()
                   }}
-                />{' '}
-                Показать мне точный остаток при проверке
+                />
+                Показать остаток при сверке
               </label>
             </>
-          )}
-          {state.configured && (
-            <button
-              disabled={busy}
-              onClick={() => {
-                setReveal(false)
-                run('disconnect')
-              }}
-            >
-              Отключить банковский счёт
-            </button>
           )}
         </div>
       )}
       {state?.linked && (
-        <button disabled={busy} onClick={() => run('check', { reveal })}>
-          Сверить с банковским счётом
-        </button>
+        <div className="actions">
+          <button disabled={busy} onClick={() => run('check', { reveal })}>
+            Сверить со счётом
+          </button>
+        </div>
       )}
       {!state && !c.demo && (
         <button disabled={busy} onClick={() => run('state')}>

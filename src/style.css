@@ -589,3 +589,27 @@ fieldset {
   height: 18px;
   flex: 0 0 auto;
 }
+.budget p,
+.budget .actions:not(:empty) {
+  margin: 0;
+}
+.budget h3 {
+  margin-bottom: 6px;
+}
+.budget-bank {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.budget-account {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.budget-account small {
+  display: block;
+  font-weight: 400;
+}
