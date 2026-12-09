@@ -9,7 +9,16 @@ import {
   type Task,
 } from './domain'
 import type { Controls } from './types'
-import { fd, Icon, pretty } from './ui'
+import {
+  fd,
+  Icon,
+  pretty,
+  FieldGrid,
+  AddAction,
+  PageHeader,
+  Segments,
+  Panel,
+} from './ui'
 import { TaskImport } from './TaskImport'
 import { periods } from './taskDraft'
 export function TaskEditor({ c, task }: { c: Controls; task?: Task }) {
@@ -101,7 +110,7 @@ export function TaskEditor({ c, task }: { c: Controls; task?: Task }) {
           rows={2}
         />
       </label>
-      <div className="fields">
+      <FieldGrid>
         <label>
           Повтор
           <select name="repeat" defaultValue={task?.repeat || 'weekly'}>
@@ -125,7 +134,7 @@ export function TaskEditor({ c, task }: { c: Controls; task?: Task }) {
             />
           </label>
         )}
-      </div>
+      </FieldGrid>
       <label>
         Если срок прошёл
         <select name="priority" defaultValue={task?.priority || 'Важно'}>
@@ -134,7 +143,7 @@ export function TaskEditor({ c, task }: { c: Controls; task?: Task }) {
           ))}
         </select>
       </label>
-      <div className="fields">
+      <FieldGrid>
         <label>
           Жёсткий срок
           <input
@@ -153,7 +162,7 @@ export function TaskEditor({ c, task }: { c: Controls; task?: Task }) {
             defaultValue={task?.time || '22:00'}
           />
         </label>
-      </div>
+      </FieldGrid>
       <label>
         Мягкий срок
         <input type="date" name="soft" defaultValue={task?.soft} />
@@ -335,24 +344,16 @@ export function Tasks({ c }: { c: Controls }) {
     .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))
   return (
     <>
-      <div className="sectionhead">
-        <h1>Дела</h1>
-        <button
-          className="primary compact"
-          onClick={() => c.show('Новое дело', <TaskEditor c={c} />)}
-        >
-          <Icon name="plus" size={17} />
-          Добавить
-        </button>
-      </div>
-      <div className="tabs">
-        {tabs.map((f) => (
-          <button key={f} aria-pressed={f === filter} onClick={() => set(f)}>
-            {f}
-          </button>
-        ))}
-      </div>
-      <div className="card">
+      <PageHeader title="Дела">
+        <AddAction onClick={() => c.show('Новое дело', <TaskEditor c={c} />)} />
+      </PageHeader>
+      <Segments
+        options={tabs}
+        value={filter}
+        onChange={set}
+        label="Фильтр дел"
+      />
+      <Panel>
         {list.length ? (
           list.map((t) => <TaskRow key={t.id} c={c} t={t} />)
         ) : (
@@ -362,7 +363,7 @@ export function Tasks({ c }: { c: Controls }) {
               : 'На этот период дел пока нет.'}
           </p>
         )}
-      </div>
+      </Panel>
       <button
         className="text"
         onClick={() => c.show('Импорт домашних дел', <TaskImport c={c} />)}

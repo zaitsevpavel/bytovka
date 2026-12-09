@@ -1,3 +1,4 @@
+import { overdueBatch } from './menu'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { db, enter, humanError, read, rpc, type View } from './backend'
 import {
@@ -10,7 +11,7 @@ import {
   today,
   type Home,
 } from './domain'
-import { Icon, pretty, Sheet, fd } from './ui'
+import { Icon, pretty, Sheet, fd, PageHeader, Panel } from './ui'
 import { TaskEditor, TaskRow, Tasks } from './Tasks'
 import { Food } from './Food'
 import { Shopping } from './Shopping'
@@ -344,6 +345,7 @@ export default function App() {
       v?.doc.tasks
         .filter((t) => !t.done)
         .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)) || []
+  const missingCook = meal && v && overdueBatch(v.doc.slots, meal, day)
   return (
     <div className={v ? 'frame signed-in' : 'frame'}>
       <header>
@@ -447,9 +449,7 @@ export default function App() {
                       month: 'long',
                     })}
                   </p>
-                  <div className="sectionhead">
-                    <h1>Сегодня</h1>
-                  </div>
+                  <PageHeader title="Сегодня" />
                   <section className="todayhero">
                     <div className="herotop">
                       <Icon name="food" />
@@ -473,6 +473,12 @@ export default function App() {
                           ' порц.'
                         : 'Выберите блюда на неделю, чтобы собрать список покупок.'}
                     </p>
+                    {missingCook && (
+                      <p className="hero-warning">
+                        <Icon name="warning" size={16} />
+                        Готовка за {pretty(missingCook.date)} не подтверждена
+                      </p>
+                    )}
                     <button onClick={() => go('food')}>
                       {meal ? 'Открыть меню' : 'Составить меню'}
                     </button>
@@ -483,7 +489,7 @@ export default function App() {
                       Все дела
                     </button>
                   </div>
-                  <div className="card">
+                  <Panel>
                     {tasks.slice(0, 3).map((t) => (
                       <TaskRow key={t.id} c={c} t={t} />
                     ))}
@@ -499,7 +505,7 @@ export default function App() {
                         </button>
                       </div>
                     )}
-                  </div>
+                  </Panel>
                   <button className="shoppinglink" onClick={() => go('shop')}>
                     <span className="tileicon">
                       <Icon name="shop" />
@@ -542,7 +548,7 @@ export default function App() {
         )
       )}
       {modal && (
-        <Sheet title={modal.title} close={close}>
+        <Sheet key={modal.title} title={modal.title} close={close}>
           {modal.node}
         </Sheet>
       )}

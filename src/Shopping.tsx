@@ -11,7 +11,7 @@ import {
 } from './domain'
 import { shopApi } from './Food'
 import type { Controls } from './types'
-import { fd, Icon } from './ui'
+import { fd, Icon, AddAction, PageHeader, Segments, Panel } from './ui'
 import {
   allocateProducts,
   makeDelivery,
@@ -452,31 +452,25 @@ export function Shopping({ c }: { c: Controls }) {
   }
   return (
     <>
-      <div className="sectionhead">
-        <h1>Покупки</h1>
-        <button
-          className="primary compact"
+      <PageHeader title="Покупки">
+        <AddAction
           onClick={() =>
             c.show(
               tab === 'Запасы' ? 'Пополнить запасы' : 'В список покупок',
               <StockForm c={c} forStock={tab === 'Запасы'} />,
             )
           }
-        >
-          <Icon name="plus" size={16} />
-          Добавить
-        </button>
-      </div>
-      <div className="tabs">
-        {['Список', 'Запасы'].map((t) => (
-          <button key={t} aria-pressed={tab === t} onClick={() => set(t)}>
-            {t}
-          </button>
-        ))}
-      </div>
+        />
+      </PageHeader>
+      <Segments
+        options={['Список', 'Запасы']}
+        value={tab}
+        onChange={set}
+        label="Раздел покупок"
+      />
       {tab === 'Запасы' ? (
         <>
-          <div className="card">
+          <Panel>
             {h.stock.length ? (
               h.stock.map((i) => (
                 <article className="row" key={key(i)}>
@@ -500,7 +494,7 @@ export function Shopping({ c }: { c: Controls }) {
                 Что уже есть дома? Добавьте остатки, чтобы учесть их в закупке.
               </p>
             )}
-          </div>
+          </Panel>
           {h.deliveries
             ?.filter((d) =>
               d.items.some((i) => !i.closed && i.received < i.qty),
@@ -570,7 +564,7 @@ export function Shopping({ c }: { c: Controls }) {
               <option value={14}>На 14 дней</option>
             </select>
           </div>
-          <div className="card">
+          <Panel>
             {rows.length ? (
               rows.map((i) => {
                 const k = key(i),
@@ -646,7 +640,7 @@ export function Shopping({ c }: { c: Controls }) {
                 Утвердите меню или добавьте товары вручную.
               </p>
             )}
-          </div>
+          </Panel>
           <div className="card store">
             <h3>Лента</h3>
             {(h.deliveries ?? []).some((d) =>
