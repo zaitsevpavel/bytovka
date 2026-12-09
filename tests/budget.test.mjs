@@ -44,11 +44,11 @@ function fixture() {
     },
   }
 }
-test('account choices exclude balances and switching clears the previous result', async () => {
+test('owner sees balances when choosing an account and can switch accounts', async () => {
   const f = fixture()
   const options = await f.run('options')
   assert.equal(options.options.length, 2)
-  assert.equal('amount' in options.options[0], false)
+  assert.deepEqual(options.options.map(({ amount }) => amount), [150, 200])
   await f.choose(0)
   assert.equal((await f.run('check', { total: 151 })).enough, false)
   await f.choose(1)
