@@ -2,15 +2,33 @@ import { useEffect, useState } from 'react'
 import { humanError, rpc } from './backend'
 import type { Recipe } from './domain'
 import type { Controls } from './types'
+import { Icon } from './ui'
 
 type Preset = { title: string; recipes: Recipe[] }
 type Profile = {
   lactoseFree: boolean
   preset: Preset | null
+  showPreset: boolean
   bankOwner: boolean
 }
 const demoKey = 'bytovka-example-diet'
 const changed = 'bytovka-personal-changed'
+
+function usePresetVisibility(c: Controls) {
+  const [saving, wait] = useState(false)
+  async function setVisible(enabled: boolean) {
+    wait(true)
+    try {
+      await rpc('set_preset_visibility', { enabled })
+      window.dispatchEvent(new Event(changed))
+    } catch (e) {
+      c.notify(humanError(e))
+    } finally {
+      wait(false)
+    }
+  }
+  return { saving, setVisible }
+}
 
 export function usePersonal(c: Controls) {
   const [profile, set] = useState<Profile | null>(null)
@@ -25,6 +43,7 @@ export function usePersonal(c: Controls) {
           ? {
               lactoseFree: localStorage.getItem(demoKey) === '1',
               preset: null,
+              showPreset: true,
               bankOwner: false,
             }
           : await rpc<Profile>('personal')
@@ -52,6 +71,7 @@ export function usePersonal(c: Controls) {
 export function PersonalSettings({ c }: { c: Controls }) {
   const { profile, error } = usePersonal(c)
   const [busy, wait] = useState(false)
+  const { saving, setVisible } = usePresetVisibility(c)
   const change = async (enabled: boolean) => {
     wait(true)
     try {
@@ -82,6 +102,17 @@ export function PersonalSettings({ c }: { c: Controls }) {
             При планировании заменять обычное молоко и творог на безлактозные.
             Состав остальных продуктов можно уточнить в рецепте.
           </p>
+          {!!profile.preset?.recipes.length && (
+            <label className="draftcheck">
+              <input
+                type="checkbox"
+                disabled={saving}
+                checked={profile.showPreset}
+                onChange={(e) => setVisible(e.target.checked)}
+              />
+              Показывать личную подборку в рецептах
+            </label>
+          )}
         </>
       ) : (
         <p role="status">
@@ -95,12 +126,12 @@ export function PersonalSettings({ c }: { c: Controls }) {
 }
 
 export function PresetLibrary({ c }: { c: Controls }) {
-  const { profile, error } = usePersonal(c)
+  const { profile } = usePersonal(c)
+  const { saving, setVisible } = usePresetVisibility(c)
   const preset = profile?.preset
   const [busy, wait] = useState(false)
-  const [onlyPreset, prefer] = useState(true)
-  if (error) return <p role="status">Личная подборка временно недоступна.</p>
-  if (!preset?.recipes.length) return null
+  const [onlyPreset, prefer] = useState(false)
+  if (profile?.showPreset === false || !preset?.recipes.length) return null
   const missing = preset.recipes.filter(
     (r) => !c.v.doc.recipes.some((x) => x.id === r.id),
   )
@@ -125,7 +156,17 @@ export function PresetLibrary({ c }: { c: Controls }) {
   }
   return (
     <section className="card store">
-      <h3>{preset.title}</h3>
+      <div className="sheethead">
+        <h3>{preset.title}</h3>
+        <button
+          className="icon"
+          disabled={saving}
+          aria-label="Скрыть личную подборку"
+          onClick={() => setVisible(false)}
+        >
+          <Icon name="close" size={18} />
+        </button>
+      </div>
       <p>
         {preset.recipes.length} рецептов в личной подборке. После подключения
         блюда появятся в библиотеке вашего дома.
