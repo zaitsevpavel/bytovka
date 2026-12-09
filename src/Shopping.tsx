@@ -1,3 +1,5 @@
+import { StorePicker } from './StorePicker'
+import { StockPanel } from './StockPanel'
 import { useEffect, useRef, useState } from 'react'
 import {
   addStock,
@@ -9,7 +11,7 @@ import {
   type Ingredient,
   type Product,
 } from './domain'
-import { shopApi } from './Food'
+import { shopApi } from './catalog'
 import type { Controls } from './types'
 import { fd, Icon, AddAction, PageHeader, Segments, Panel } from './ui'
 import {
@@ -76,7 +78,7 @@ function Picker({
   const [list, set] = useState<any[]>([]),
     [msg, setMsg] = useState(''),
     [selected, choose] = useState<any>(),
-    [store, setStore] = useState(c.v.doc.store || ''),
+    [store, setStore] = useState(''),
     [packs, num] = useState(1),
     [query, setQuery] = useState(initialQuery),
     [automatic, setAutomatic] = useState(true),
@@ -150,37 +152,16 @@ function Picker({
       ++lookup.current
     }
   }, [store, item, initialQuery])
-  const locate = () =>
-    navigator.geolocation
-      ? navigator.geolocation.getCurrentPosition(
-          async (pos) => {
-            try {
-              const a = await shopApi('nearest', {
-                lat: pos.coords.latitude,
-                lon: pos.coords.longitude,
-              })
-              if (!a.stores?.[0]) throw Error('Магазины не найдены')
-              setStore(String(a.stores[0].id))
-              setMsg('Ближайший магазин: ' + a.stores[0].name)
-            } catch (e) {
-              setMsg((e as Error).message)
-            }
-          },
-          () =>
-            setMsg(
-              'Геопозиция недоступна. Можно указать номер магазина вручную.',
-            ),
-          { timeout: 10000 },
-        )
-      : setMsg('Геопозиция недоступна.')
   return (
     <>
       <p className="byline">
         Нужно {qty(item)} · {item.name}
       </p>
+      <StorePicker onSelect={setStore} />
       <form
         onSubmit={async (e) => {
           e.preventDefault()
+          if (!store) return
           void search(
             store,
             query.trim(),
@@ -190,24 +171,6 @@ function Picker({
           )
         }}
       >
-        <label>
-          Магазин доставки
-          <input
-            inputMode="numeric"
-            pattern="[0-9]+"
-            required
-            value={store}
-            placeholder="Номер магазина"
-            onChange={(e) => {
-              setStore(e.target.value)
-              set([])
-              choose(null)
-            }}
-          />
-        </label>
-        <button type="button" onClick={locate}>
-          Найти магазин рядом со мной
-        </button>
         <label>
           Найти товар
           <input
@@ -235,7 +198,9 @@ function Picker({
             Допустимая замена · {name}
           </button>
         ))}
-        <button className="primary">Найти в Ленте</button>
+        <button className="primary" disabled={!store}>
+          Найти в Ленте
+        </button>
       </form>
       <p aria-live="polite">{msg}</p>
       {list.map((x) => (
@@ -340,6 +305,14 @@ function Picker({
               onChange={(e) => setAlternativeText(e.target.value)}
             />
           </label>
+          {c.v.doc.store &&
+            c.v.doc.store !== store &&
+            Object.keys(c.v.doc.products ?? {}).length > 0 && (
+              <p>
+                Вы выбрали другой магазин для общей корзины. При сохранении
+                подберите упаковки остальных товаров заново.
+              </p>
+            )}
           <button className="primary">Запомнить выбор</button>
         </form>
       )}
@@ -470,31 +443,7 @@ export function Shopping({ c }: { c: Controls }) {
       />
       {tab === 'Запасы' ? (
         <>
-          <Panel>
-            {h.stock.length ? (
-              h.stock.map((i) => (
-                <article className="row" key={key(i)}>
-                  <div className="flex">
-                    <strong>{i.name}</strong>
-                    <p>{qty(i)}</p>
-                  </div>
-                  <button
-                    onClick={() =>
-                      c.save((d) => {
-                        d.stock = d.stock.filter((s) => key(s) !== key(i))
-                      })
-                    }
-                  >
-                    Закончилось
-                  </button>
-                </article>
-              ))
-            ) : (
-              <p className="empty">
-                Что уже есть дома? Добавьте остатки, чтобы учесть их в закупке.
-              </p>
-            )}
-          </Panel>
+          <StockPanel c={c} />
           {h.deliveries
             ?.filter((d) =>
               d.items.some((i) => !i.closed && i.received < i.qty),

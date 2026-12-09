@@ -17,6 +17,8 @@ export type Ingredient = {
   alternatives?: string[]
 }
 export type Recipe = {
+  description?: string
+  image?: string
   ingredientNotes?: string
   id: string
   title: string
@@ -46,6 +48,8 @@ export type Task = {
   capable?: string[]
   pinned?: boolean
   notes?: string
+  series?: string
+  nextCreated?: boolean
   importKey?: string
 }
 export type Slot = {
@@ -63,6 +67,9 @@ export type Slot = {
   frozenYield?: number
   prepYield?: number
   prepStep?: string
+  deductions?: Ingredient[]
+  cleanupTask?: string
+  plannedCook?: string
   actualItems?: Ingredient[]
   served?: boolean
   sizeToMenu?: boolean
@@ -83,6 +90,8 @@ export type Product = {
 }
 export type Home = {
   deliveries?: Delivery[]
+  cleanupAfterCooking?: boolean
+  finishedStock?: (Ingredient & { id: string })[]
   weightBias?: number
   store?: string
   products?: Record<string, Product>
@@ -248,13 +257,16 @@ export function finish(
   if (!task || task.done || h.work.some((w) => w.task === task.id)) return
   task.done = true
   h.work.push({ task: task.id, who, weight: task.weight, when: day })
-  if (task.repeat === 'once') return
+  if (task.repeat === 'once' || task.nextCreated) return
+  task.series ??= task.id
+  task.nextCreated = true
   let date = nextDate(task)
   while (date <= day) date = nextDate({ ...task, date })
   const people = members ?? task.capable ?? [task.owner]
   const solo = members?.length === 1
   h.tasks.push({
     ...task,
+    nextCreated: false,
     id: id(),
     owner: solo
       ? members[0]
@@ -281,6 +293,31 @@ export function finish(
         )
       : '',
   })
+}
+export function reopenTask(h: Home, taskId: string) {
+  const task = h.tasks.find((t) => t.id === taskId)
+  if (!task?.done) return
+  // Older recurring completions already scheduled their next occurrence without a series ID.
+  if (!task.series && task.repeat !== 'once') task.repeat = 'once'
+  task.done = false
+  h.work = h.work.filter((w) => w.task !== taskId)
+}
+
+export function removeTask(h: Home, taskId: string, skipOnce = false) {
+  const task = h.tasks.find((t) => t.id === taskId)
+  if (!task || task.done) return
+  if (skipOnce) {
+    if (task.repeat === 'once') return
+    if (task.nextCreated) h.tasks = h.tasks.filter((t) => t.id !== taskId)
+    else rollover(task)
+    return
+  }
+  h.tasks = h.tasks.filter(
+    (t) =>
+      t.done ||
+      (t.id !== taskId &&
+        (task.repeat === 'once' || !task.series || t.series !== task.series)),
+  )
 }
 export function rollover(t: Task) {
   if (t.repeat === 'once') return
@@ -836,13 +873,22 @@ export function cookBatch(
   if (!root || root.cooked) return
   root.actualItems = batchItems(h.slots, root)
   root.cooked = true
-  for (const i of root.actualItems) {
-    const stock = h.stock.find((s) => key(s) === key(i))
-    if (stock) stock.qty = Math.max(0, stock.qty - i.qty)
+  root.plannedCook = root.cook
+  root.cook = person
+  root.deductions = []
+  for (const item of root.actualItems) {
+    const stock = h.stock.find((s) => key(s) === key(item))
+    if (!stock || stock.qty <= 0) continue
+    const used = Math.min(stock.qty, item.qty)
+    stock.qty -= used
+    root.deductions.push({ name: stock.name, unit: stock.unit, qty: used })
   }
+  if (!h.cleanupAfterCooking || h.tasks.some((t) => t.id === root.cleanupTask))
+    return
+  root.cleanupTask = id()
   h.tasks.push({
-    id: id(),
-    title: 'Убрать кухню после готовки',
+    id: root.cleanupTask,
+    title: 'Убрать кухню и помыть посуду',
     owner: other || person,
     weight: 1,
     repeat: 'once',
@@ -854,5 +900,22 @@ export function cookBatch(
     skip: 0,
     done: false,
   })
-  root.cook = person
+}
+
+export function undoCooking(h: Home, slotId: string) {
+  const root = h.slots.find((s) => s.id === slotId && s.mode === 'Готовить')
+  if (!root?.cooked) return
+  for (const item of root.deductions ?? []) addStock(h, item)
+  for (const serving of h.slots)
+    if (serving.batch === root.batch && serving.served) serving.served = false
+  const cleanup = h.tasks.find((t) => t.id === root.cleanupTask)
+  if (cleanup && !cleanup.done) {
+    h.tasks = h.tasks.filter((t) => t.id !== cleanup.id)
+    delete root.cleanupTask
+  }
+  root.cooked = false
+  root.cook = root.plannedCook ?? root.cook
+  delete root.plannedCook
+  delete root.deductions
+  delete root.actualItems
 }

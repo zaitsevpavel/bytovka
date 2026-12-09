@@ -58,6 +58,7 @@ test('запланированные остатки одной партии не
   h.slots = [s, { ...s, id: 'next', mode: 'Разогреть', date: plus(day, 1) }]
   assert.equal(shopping(h, day, 7).length, 0)
   h.approved = [monday(day)]
+  h.cleanupAfterCooking = true
   h.stock = [{ name: 'Рис', unit: 'г', qty: 100 }]
   assert.equal(shopping(h, day, 7).find((i) => i.name === 'Рис').qty, 200)
   cookBatch(h, s, 'a', day, 'b')

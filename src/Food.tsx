@@ -5,6 +5,7 @@ import {
   batchItems,
   changeWeekRecipe,
   cookBatch,
+  undoCooking,
   finishServing,
   setFreezer,
   displayQty,
@@ -36,6 +37,7 @@ import {
 } from './menu'
 import {
   Action,
+  Confirm,
   Icon,
   fd,
   pretty,
@@ -46,23 +48,13 @@ import {
   Panel,
 } from './ui'
 import type { Controls } from './types'
-import { db } from './backend'
+import { shopApi } from './catalog'
+import { RecipeSummary } from './RecipeSummary'
 import { usePersonal } from './PersonalSettings'
 import { importedParts, recipeSections, recipeText } from './recipeText'
 import { collectionRows, removeLibraryRecipes } from './collection'
 import { adaptDairy } from './diet'
 import { AssistantFood } from './AssistantFood'
-export async function shopApi(action: string, data: Record<string, unknown>) {
-  const { data: result, error } = await db.functions.invoke(
-    'household-catalog',
-    { body: { action, ...data } },
-  )
-  if (error || result?.error)
-    throw Error(
-      result?.error || 'Магазин временно не отвечает. Попробуйте позже.',
-    )
-  return result
-}
 function RecipeEditor({ c, recipe }: { c: Controls; recipe?: Recipe }) {
   const [err, fail] = useState('')
   const sections = recipe && recipeSections(recipe)
@@ -88,6 +80,8 @@ function RecipeEditor({ c, recipe }: { c: Controls; recipe?: Recipe }) {
             steps: fd(f, 'steps'),
             ...(fd(f, 'notes') && { ingredientNotes: fd(f, 'notes') }),
             source: recipe?.source,
+            image: recipe?.image,
+            description: fd(f, 'description') || undefined,
             meals: f.getAll('meals').map(String) as Meal[],
           }
           for (const item of r.items) {
@@ -120,6 +114,15 @@ function RecipeEditor({ c, recipe }: { c: Controls; recipe?: Recipe }) {
           required
           defaultValue={recipe?.title}
           maxLength={100}
+        />
+      </label>
+      <label>
+        Краткое описание
+        <textarea
+          name="description"
+          rows={2}
+          maxLength={1500}
+          defaultValue={recipe?.description}
         />
       </label>
       <label>
@@ -512,16 +515,19 @@ function ReplaceMeal({ c, slot }: { c: Controls; slot: Slot }) {
         <fieldset className="choice-list">
           <legend>Блюда на эту неделю</legend>
           {options.map((r) => (
-            <label key={r.id} className="draftcheck">
-              <input
-                type="radio"
-                name="replacement"
-                value={r.id}
-                checked={picked === r.id}
-                onChange={() => choose(r.id)}
-              />
-              {r.title}
-            </label>
+            <div key={r.id}>
+              <label className="draftcheck">
+                <input
+                  type="radio"
+                  name="replacement"
+                  value={r.id}
+                  checked={picked === r.id}
+                  onChange={() => choose(r.id)}
+                />
+                {r.title}
+              </label>
+              {picked === r.id && <RecipeSummary recipe={r} preview />}
+            </div>
           ))}
         </fieldset>
       ) : (
@@ -558,6 +564,23 @@ function ReplaceMeal({ c, slot }: { c: Controls; slot: Slot }) {
   )
 }
 
+function openMeal(c: Controls, slot: Slot) {
+  c.show(slot.recipe.title, (current) => {
+    const row = current.v.doc.slots.find((s) => s.id === slot.id)
+    return row ? (
+      <RecipeView
+        key={row.id + current.v.revision}
+        c={current}
+        r={row.recipe}
+        date={row.date}
+        slot={row}
+      />
+    ) : (
+      <p>Приём пищи уже убран из меню.</p>
+    )
+  })
+}
+
 function MealRow({ c, slot }: { c: Controls; slot: Slot }) {
   const past = slot.date < c.day
   const root = overdueBatch(c.v.doc.slots, slot, c.day)
@@ -574,12 +597,7 @@ function MealRow({ c, slot }: { c: Controls; slot: Slot }) {
   return (
     <button
       className={'meal-row' + (past ? ' past' : '')}
-      onClick={() =>
-        c.show(
-          slot.recipe.title,
-          <RecipeView c={c} r={slot.recipe} date={slot.date} slot={slot} />,
-        )
-      }
+      onClick={() => openMeal(c, slot)}
     >
       <span className="meal-label">{slot.meal}</span>
       <strong>{slot.recipe.title}</strong>
@@ -640,7 +658,7 @@ function Composition({ c, slot }: { c: Controls; slot: Slot }) {
             invalidateBatch(h, row, c.day)
           })
         )
-          c.close()
+          openMeal(c, slot)
       }}
     >
       <IngredientChoices recipe={slot.recipe} omitted={slot.omitted} />
@@ -682,6 +700,7 @@ function RecipeView({
               .join(' · ')
           : r.servings + ' порц.'}
       </p>
+      <RecipeSummary key={r.id} recipe={r} />
       {missingCook && (
         <div className="settings-group">
           <span className="batch-warning">
@@ -689,20 +708,7 @@ function RecipeView({
             Готовка за {pretty(missingCook.date)} не подтверждена
           </span>
           <div>
-            <Action
-              variant="quiet"
-              onClick={() =>
-                c.show(
-                  'Готовка за ' + pretty(missingCook.date),
-                  <RecipeView
-                    c={c}
-                    r={missingCook.recipe}
-                    date={missingCook.date}
-                    slot={missingCook}
-                  />,
-                )
-              }
-            >
+            <Action variant="quiet" onClick={() => openMeal(c, missingCook)}>
               Открыть готовку
             </Action>
           </div>
@@ -785,6 +791,7 @@ function RecipeView({
                   c.show(
                     'Состав на этот день',
                     <Composition c={c} slot={slot} />,
+                    () => openMeal(c, slot),
                   )
                 }
               >
@@ -884,27 +891,70 @@ function RecipeView({
                   : 'Порции поданы'}
               </button>
             )}
-            {slot.mode === 'Готовить' && !slot.cooked && (
-              <button
-                className="primary"
-                onClick={async () => {
-                  if (
-                    await c.save((h) =>
-                      cookBatch(
-                        h,
-                        slot,
-                        c.v.me,
-                        c.day,
-                        c.v.members.find((m) => m.id !== c.v.me)?.id || '',
-                      ),
+            {slot.mode === 'Готовить' &&
+              (slot.cooked ? (
+                <button
+                  onClick={async () => {
+                    const affected = h.slots.filter(
+                      (s) => s.batch === slot.batch && s.served,
                     )
-                  )
-                    c.close()
-                }}
-              >
-                Приготовили
-              </button>
-            )}
+                    const undo = async () => {
+                      if (await c.save((d) => undoCooking(d, slot.id)))
+                        openMeal(c, slot)
+                    }
+                    if (affected.length || !slot.deductions) {
+                      c.show(
+                        'Отменить отметку о готовке?',
+                        <Confirm
+                          message="Отметить блюдо как неприготовленное?"
+                          accept={undo}
+                          cancel={() => openMeal(c, slot)}
+                        >
+                          {!!affected.length && (
+                            <p>
+                              Снимется отметка о подаче:{' '}
+                              {affected
+                                .map((s) => pretty(s.date) + ' · ' + s.meal)
+                                .join(', ')}
+                              .
+                            </p>
+                          )}
+                          {!slot.deductions && (
+                            <p>
+                              Эта готовка записана до появления истории
+                              списаний. При необходимости поправьте количество
+                              продуктов в запасах вручную.
+                            </p>
+                          )}
+                        </Confirm>,
+                        () => openMeal(c, slot),
+                      )
+                    } else await undo()
+                  }}
+                >
+                  Не готовили
+                </button>
+              ) : (
+                <button
+                  className="primary"
+                  onClick={async () => {
+                    if (
+                      await c.save((d) =>
+                        cookBatch(
+                          d,
+                          slot,
+                          c.v.me,
+                          c.day,
+                          c.v.members.find((m) => m.id !== c.v.me)?.id || '',
+                        ),
+                      )
+                    )
+                      openMeal(c, slot)
+                  }}
+                >
+                  Приготовили
+                </button>
+              ))}
             <button
               disabled={slot.mode === 'Готовить' ? slot.cooked : slot.served}
               onClick={() =>
@@ -1067,6 +1117,9 @@ function ExternalRecipes({ c }: { c: Controls }) {
                       title: recipeText(x.name),
                       servings: Number(x.portions) || 2,
                       ...parts,
+                      image: x.image || undefined,
+                      description:
+                        recipeText(x.description).slice(0, 1500) || undefined,
                       steps,
                       source: x.url,
                     }}
@@ -1200,9 +1253,10 @@ function WeekRecipes({ c, week }: { c: Controls; week: string }) {
       }}
     >
       <p>
-        {pretty(week)} — {pretty(plus(week, 6))}. Снятие отметки освободит
-        будущие приёмы этой недели. Завершённые готовки и поданные порции
-        сохранятся.
+        {pretty(week)} — {pretty(plus(week, 6))}. Если снять отметку, блюдо не
+        будет предлагаться для меню на эту неделю. Чтобы исключить блюдо из
+        рациона или вернуть его в рацион, откройте карточку блюда в разделе
+        «Рецепты».
       </p>
       <fieldset>
         <legend>Можно предложить на этой неделе</legend>
@@ -1228,6 +1282,9 @@ export function Food({ c }: { c: Controls }) {
     [week, setWeek] = useState(monday(c.day))
   const h = c.v.doc,
     slots = h.slots.filter((s) => s.date >= week && s.date < plus(week, 7))
+  const previousCooks = slots.filter(
+    (s) => s.date < c.day && s.mode === 'Готовить' && s.cooked,
+  )
   const days = menuDays(slots, week, c.day)
   const resetCount = weekDraftIds(h, week, c.day).size
   return (
@@ -1288,69 +1345,62 @@ export function Food({ c }: { c: Controls }) {
               >
                 Пожелания по блюдам
               </button>
-              <details className="week-actions">
-                <summary>Действия</summary>
-                <div className="week-action-list">
-                  <button
-                    disabled={plus(week, 6) < c.day}
-                    onClick={() =>
-                      c.show(
-                        'Черновик на неделю',
-                        <WeekDraft c={c} week={week} />,
-                      )
-                    }
-                  >
-                    Предложить неделю
-                  </button>
-                  {resetCount > 0 && (
-                    <button
-                      onClick={() =>
-                        c.show(
-                          'Сбросить черновик недели?',
-                          <>
-                            <p>
-                              {pretty(week)} — {pretty(plus(week, 6))}. Приёмов
-                              пищи к удалению: {resetCount}. В их число входят и
-                              добавленные вручную.
-                            </p>
-                            <div className="actions">
-                              <button onClick={c.close}>Отмена</button>
-                              <button
-                                onClick={async () => {
-                                  if (
-                                    await c.save((d) =>
-                                      resetWeekDraft(d, week, c.day),
-                                    )
-                                  ) {
-                                    c.close()
-                                    c.notify('Черновик сброшен.')
-                                  }
-                                }}
-                              >
-                                Сбросить черновик
-                              </button>
-                            </div>
-                          </>,
-                        )
-                      }
-                    >
-                      Сбросить черновик
-                    </button>
-                  )}
-                  <button
-                    disabled={!slots.length || h.approved.includes(week)}
-                    onClick={() =>
-                      c.save((d) => {
-                        if (!d.approved.includes(week)) d.approved.push(week)
-                      })
-                    }
-                  >
-                    {h.approved.includes(week)
-                      ? 'Меню утверждено'
-                      : 'Утвердить неделю'}
-                  </button>
-                </div>
-              </details>
+
+              <button
+                disabled={plus(week, 6) < c.day}
+                onClick={() =>
+                  c.show('Черновик на неделю', <WeekDraft c={c} week={week} />)
+                }
+              >
+                Предложить неделю
+              </button>
+              {resetCount > 0 && (
+                <button
+                  onClick={() =>
+                    c.show(
+                      'Сбросить черновик недели?',
+                      <>
+                        <p>
+                          {pretty(week)} — {pretty(plus(week, 6))}. Приёмов пищи
+                          к удалению: {resetCount}. В их число входят и
+                          добавленные вручную.
+                        </p>
+                        <div className="actions">
+                          <button onClick={c.close}>Отмена</button>
+                          <button
+                            onClick={async () => {
+                              if (
+                                await c.save((d) =>
+                                  resetWeekDraft(d, week, c.day),
+                                )
+                              ) {
+                                c.close()
+                                c.notify('Черновик сброшен.')
+                              }
+                            }}
+                          >
+                            Сбросить черновик
+                          </button>
+                        </div>
+                      </>,
+                    )
+                  }
+                >
+                  Сбросить черновик
+                </button>
+              )}
+              <button
+                disabled={!slots.length || h.approved.includes(week)}
+                onClick={() =>
+                  c.save((d) => {
+                    if (!d.approved.includes(week)) d.approved.push(week)
+                  })
+                }
+              >
+                {h.approved.includes(week)
+                  ? 'Меню утверждено'
+                  : 'Утвердить неделю'}
+              </button>
             </div>
           </section>
           {days.map(({ date, entries }) => (
@@ -1382,6 +1432,17 @@ export function Food({ c }: { c: Controls }) {
               </Panel>
             </section>
           ))}
+          {!!previousCooks.length && (
+            <details>
+              <summary>Прошедшие готовки ({previousCooks.length})</summary>
+              {previousCooks.map((s) => (
+                <div key={s.id}>
+                  <small>{pretty(s.date)}</small>
+                  <MealRow slot={s} c={c} />
+                </div>
+              ))}
+            </details>
+          )}
           {!days.length && (
             <p className="empty">
               На этой неделе нет неподтверждённых готовок.

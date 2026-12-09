@@ -100,9 +100,11 @@ export default function App() {
     [loading, start] = useState(true),
     [offline, setOffline] = useState(!navigator.onLine),
     [note, notify] = useState(''),
-    [modal, setModal] = useState<{ title: string; node: ReactNode } | null>(
-      null,
-    )
+    [modal, setModal] = useState<{
+      title: string
+      node: ReactNode | ((current: Controls) => ReactNode)
+      dismiss?: () => void
+    } | null>(null)
   const current = useRef<View | null>(null),
     pending = useRef(false),
     demoRef = useRef(false),
@@ -121,7 +123,8 @@ export default function App() {
     window.scrollTo({ top: 0 })
   }
   const close = useCallback(() => setModal(null), []),
-    show = (title: string, node: ReactNode) => setModal({ title, node })
+    show: Controls['show'] = (title, node, dismiss) =>
+      setModal({ title, node, dismiss })
   const clearPrivateView = useCallback(() => {
     readSequence.current++
     localStorage.removeItem(cache)
@@ -299,8 +302,9 @@ export default function App() {
           'Код восстановления',
           <>
             <p>
-              Сохраните код в менеджере паролей, чтобы открыть свой профиль на
-              новом телефоне.
+              Сохраните этот код в менеджере паролей. Он открывает ваш профиль
+              на другом устройстве. После входа сохраните новый код взамен
+              использованного.
             </p>
             <code className="code">{recovery}</code>
             <button
@@ -548,8 +552,12 @@ export default function App() {
         )
       )}
       {modal && (
-        <Sheet key={modal.title} title={modal.title} close={close}>
-          {modal.node}
+        <Sheet
+          key={modal.title}
+          title={modal.title}
+          close={modal.dismiss ?? close}
+        >
+          {typeof modal.node === 'function' ? c && modal.node(c) : modal.node}
         </Sheet>
       )}
       {note && (

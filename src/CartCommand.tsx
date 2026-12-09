@@ -6,7 +6,7 @@ import {
   offerSize,
   type Offer,
 } from './purchase'
-import { shopApi } from './Food'
+import { shopApi } from './catalog'
 import type { Controls } from './types'
 
 type Candidate = Offer

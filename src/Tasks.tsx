@@ -2,6 +2,8 @@ import { useState } from 'react'
 import {
   chooseOwner,
   finish,
+  reopenTask,
+  removeTask,
   id,
   monday,
   plus,
@@ -11,6 +13,7 @@ import {
 import type { Controls } from './types'
 import {
   fd,
+  Confirm,
   Icon,
   pretty,
   FieldGrid,
@@ -223,6 +226,46 @@ export function TaskEditor({ c, task }: { c: Controls; task?: Task }) {
       )}
       {error && <p role="alert">{error}</p>}
       <button className="primary">Сохранить</button>
+      {task && !task.done && (
+        <>
+          {task.repeat !== 'once' && (
+            <button
+              type="button"
+              onClick={async () => {
+                if (await save((h) => removeTask(h, task.id, true))) close()
+              }}
+            >
+              Пропустить этот раз
+            </button>
+          )}
+          <button
+            type="button"
+            className="text danger"
+            onClick={() =>
+              c.show(
+                'Удалить дело?',
+                <Confirm
+                  message={
+                    task.repeat === 'once'
+                      ? 'Удалить дело «' + task.title + '»?'
+                      : 'Удалить повторяющееся дело «' +
+                        task.title +
+                        '» и его предстоящие повторения?'
+                  }
+                  cancel={close}
+                  accept={async () => {
+                    if (await save((h) => removeTask(h, task.id))) close()
+                  }}
+                />,
+              )
+            }
+          >
+            {task.repeat === 'once'
+              ? 'Удалить дело'
+              : 'Удалить повторяющееся дело'}
+          </button>
+        </>
+      )}
     </form>
   )
 }
@@ -248,20 +291,31 @@ export function TaskRow({ c, t }: { c: Controls; t: Task }) {
     >
       <button
         className={'check ' + (t.done ? 'checked' : '')}
-        aria-label={'Выполнить: ' + t.title}
-        disabled={
-          t.done || (shared && !!t.capable && !t.capable.includes(v.me))
+        aria-label={
+          (t.done ? 'Отметить невыполненным: ' : 'Выполнить: ') + t.title
         }
+        disabled={!t.done && shared && !!t.capable && !t.capable.includes(v.me)}
         onClick={() =>
-          save((h) =>
-            finish(
-              h,
-              t.id,
-              v.me,
-              day,
-              v.members.map((m) => m.id),
-            ),
-          )
+          t.done
+            ? show(
+                'Отметить невыполненным?',
+                <Confirm
+                  message={'Отметить дело «' + t.title + '» как невыполненное?'}
+                  cancel={c.close}
+                  accept={async () => {
+                    if (await save((h) => reopenTask(h, t.id))) c.close()
+                  }}
+                />,
+              )
+            : save((h) =>
+                finish(
+                  h,
+                  t.id,
+                  v.me,
+                  day,
+                  v.members.map((m) => m.id),
+                ),
+              )
         }
       >
         {t.done && <Icon name="check" size={15} />}

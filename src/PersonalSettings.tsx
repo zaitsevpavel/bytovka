@@ -254,7 +254,6 @@ function CollectionSettings({
   legacy?: boolean
 }) {
   const [busy, wait] = useState(false)
-  const [onlyPreset, prefer] = useState(false)
   const rows = collectionRows(c.v.doc, preset.recipes, legacy)
   const missing = preset.recipes.filter(
     (r) => !c.v.doc.recipes.some((x) => x.id === r.id),
@@ -264,12 +263,6 @@ function CollectionSettings({
     try {
       const ok = await c.save((h) => {
         connectCollection(h, preset.recipes, legacy)
-        if (onlyPreset) {
-          const included = new Set(preset.recipes.map((r) => r.id))
-          h.excludedRecipes = h.recipes
-            .filter((r) => !included.has(r.id))
-            .map((r) => r.id)
-        }
       })
       if (ok) {
         c.close()
@@ -286,16 +279,6 @@ function CollectionSettings({
         Рецепты от создателя приложения. В библиотеке дома{' '}
         {preset.recipes.length - missing.length} из {preset.recipes.length}.
       </p>
-      {missing.length > 0 && (
-        <label className="draftcheck">
-          <input
-            type="checkbox"
-            checked={onlyPreset}
-            onChange={(e) => prefer(e.target.checked)}
-          />
-          Предлагать в новых меню только блюда из подборки
-        </label>
-      )}
       <div className="actions">
         {missing.length > 0 && (
           <Action disabled={busy} onClick={connect}>
