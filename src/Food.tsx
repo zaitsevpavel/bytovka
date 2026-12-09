@@ -19,6 +19,8 @@ import {
   recipeMeals,
   removeSlots,
   replaceBatch,
+  resetWeekDraft,
+  weekDraftIds,
   suggestMenu,
   plus,
   type Meal,
@@ -1029,6 +1031,7 @@ export function Food({ c }: { c: Controls }) {
     [week, setWeek] = useState(monday(c.day))
   const h = c.v.doc,
     slots = h.slots.filter((s) => s.date >= week && s.date < plus(week, 7))
+  const resetCount = weekDraftIds(h, week, c.day).size
   return (
     <>
       <div className="sectionhead">
@@ -1094,6 +1097,41 @@ export function Food({ c }: { c: Controls }) {
             >
               Предложить неделю
             </button>
+            {resetCount > 0 && (
+              <button
+                onClick={() =>
+                  c.show(
+                    'Сбросить черновик недели?',
+                    <>
+                      <p>
+                        {pretty(week)} — {pretty(plus(week, 6))}. Приёмов пищи к
+                        удалению: {resetCount}. В их число входят и добавленные
+                        вручную.
+                      </p>
+                      <div className="actions">
+                        <button onClick={c.close}>Отмена</button>
+                        <button
+                          onClick={async () => {
+                            if (
+                              await c.save((d) =>
+                                resetWeekDraft(d, week, c.day),
+                              )
+                            ) {
+                              c.close()
+                              c.notify('Черновик сброшен.')
+                            }
+                          }}
+                        >
+                          Сбросить черновик
+                        </button>
+                      </div>
+                    </>,
+                  )
+                }
+              >
+                Сбросить черновик
+              </button>
+            )}
             <button
               disabled={!slots.length || h.approved.includes(week)}
               onClick={() =>

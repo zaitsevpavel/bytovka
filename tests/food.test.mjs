@@ -14,6 +14,8 @@ import {
   plus,
   removeSlots,
   replaceBatch,
+  resetWeekDraft,
+  weekDraftIds,
   shopping,
   suggestMenu,
 } from '../src/domain.ts'
@@ -193,4 +195,54 @@ test('изменение текущей недели сохраняет объё
   removeSlots(h, new Set([part.id]))
   assert.deepEqual(batchItems(h.slots, root), actual)
   assert.equal(actual.find((i) => i.name === 'Зелень').qty, 4)
+})
+
+test('сброс освобождает неделю для нового предложения и сохраняет подборку рецептов', () => {
+  const h = initial('UTC')
+  h.recipes = [recipe, { ...recipe, id: 'two' }]
+  changeWeekRecipe(h, week, 'two', true, week)
+  assert.equal(suggestMenu(h, week, week, ['Обед'], ['p'], 1), 7)
+  assert.equal(weekDraftIds(h, week, week).size, 7)
+  resetWeekDraft(h, week, week)
+  assert.deepEqual(h.slots, [])
+  assert.deepEqual(h.weekExcludedRecipes[week], ['two'])
+  assert.equal(suggestMenu(h, week, week, ['Обед'], ['p'], 1), 7)
+  h.approved.push(week)
+  const approved = structuredClone(h)
+  resetWeekDraft(h, week, week)
+  assert.deepEqual(h, approved)
+})
+
+test('сброс сохраняет историю, поданные порции и готовку для соседней недели', () => {
+  const h = initial('UTC')
+  const today = plus(week, 2)
+  const past = newSlot(week, 'Обед', recipe, 1, 'p')
+  const cooked = newSlot(today, 'Обед', recipe, 1, 'p')
+  cooked.cooked = true
+  const served = { ...cooked, id: 'served', mode: 'Разогреть', served: true }
+  const last = newSlot(plus(week, 6), 'Ужин', recipe, 1, 'p')
+  const next = { ...last, id: 'next', date: plus(week, 7), mode: 'Разогреть' }
+  const discard = newSlot(today, 'Ужин', recipe, 1, 'p')
+  const unused = { ...cooked, id: 'unused', mode: 'Разогреть' }
+  h.slots = [past, cooked, served, last, next, discard, unused]
+  h.approved = [next.date]
+  assert.deepEqual(
+    weekDraftIds(h, week, today),
+    new Set([discard.id, unused.id]),
+  )
+  resetWeekDraft(h, week, today)
+  assert.deepEqual(h.slots, [past, cooked, served, last, next])
+  assert.deepEqual(h.approved, [next.date])
+})
+
+test('сброс сохраняет закупку для утверждённой готовки из предыдущей недели', () => {
+  const h = initial('UTC')
+  const cook = newSlot(plus(week, -1), 'Обед', recipe, 1, 'p')
+  const serving = { ...cook, id: 'serving', date: week, mode: 'Разогреть' }
+  h.approved = [plus(week, -7)]
+  h.slots = [cook, serving]
+  assert.equal(weekDraftIds(h, week, week).size, 0)
+  const before = structuredClone(h)
+  resetWeekDraft(h, week, week)
+  assert.deepEqual(h, before)
 })
