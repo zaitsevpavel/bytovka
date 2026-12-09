@@ -9,6 +9,7 @@ export const meals = [
 ] as const
 export type Meal = (typeof meals)[number]
 export type Ingredient = {
+  group?: string
   name: string
   qty: number
   unit: string
@@ -16,6 +17,7 @@ export type Ingredient = {
   alternatives?: string[]
 }
 export type Recipe = {
+  ingredientNotes?: string
   id: string
   title: string
   servings: number
@@ -87,6 +89,9 @@ export type Home = {
   tasks: Task[]
   recipes: Recipe[]
   excludedRecipes?: string[]
+  collectionImports?: Record<string, Recipe>
+  collectionExisting?: string[]
+  weekIncludedRecipes?: Record<string, string[]>
   weekExcludedRecipes?: Record<string, string[]>
   slots: Slot[]
   stock: Ingredient[]
@@ -297,11 +302,21 @@ export function ingredients(text: string): Ingredient[] {
     .split(/\n+/)
     .filter((s) => s.trim())
     .map((line) => {
-      const m = line.trim().match(/^(.+?)\s+([0-9]+(?:[.,][0-9]+)?)\s+(\S+)$/)
-      if (!m || Number(m[2].replace(',', '.')) <= 0)
+      const normalized = line
+        .replace(/¼/g, '1/4')
+        .replace(/½/g, '1/2')
+        .replace(/¾/g, '3/4')
+      const m = normalized
+        .trim()
+        .match(
+          /^(.+?)\s+(\d+(?:[.,]\d+|\/\d+)?)\s+(ст\.?\s*л\.?|ч\.?\s*л\.?|\S+)$/i,
+        )
+      const [n, d = 1] = (m?.[2] ?? '').replace(',', '.').split('/').map(Number)
+      let qty = n / d
+      if (!m || !Number.isFinite(qty) || qty <= 0)
         throw Error('Каждая строка в формате «Рис 300 г»')
       let unit = m[3].toLowerCase().replace(/\.$/, '')
-      let qty = Number(m[2].replace(',', '.'))
+
       if (unit === 'кг') {
         unit = 'г'
         qty *= 1000
@@ -328,7 +343,9 @@ export function invalidate(h: Home, date: string) {
 }
 export function availableRecipes(h: Home, week: string) {
   const excluded = new Set([
-    ...(h.excludedRecipes ?? []),
+    ...(h.excludedRecipes ?? []).filter(
+      (id) => !h.weekIncludedRecipes?.[monday(week)]?.includes(id),
+    ),
     ...(h.weekExcludedRecipes?.[monday(week)] ?? []),
   ])
   return h.recipes.filter((r) => !excluded.has(r.id))
@@ -370,6 +387,11 @@ export function changeWeekRecipe(
     removeSlots(h, ids, undefined, from)
     excluded.push(recipeId)
   }
+  const included = (h.weekIncludedRecipes?.[start] ?? []).filter(
+    (id) => id !== recipeId,
+  )
+  if (!exclude && h.excludedRecipes?.includes(recipeId)) included.push(recipeId)
+  h.weekIncludedRecipes = { ...h.weekIncludedRecipes, [start]: included }
   h.weekExcludedRecipes = { ...h.weekExcludedRecipes, [start]: excluded }
 }
 

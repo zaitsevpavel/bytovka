@@ -45,6 +45,8 @@ jobs:
         run: npm test
       - run: npm run build
       - if: steps.local.outputs.tested != 'true'
+        run: npx playwright install --with-deps webkit
+      - if: steps.local.outputs.tested != 'true'
         run: npm run test:browser
         env:
           CHROME_PATH: /usr/bin/google-chrome

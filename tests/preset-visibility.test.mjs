@@ -53,6 +53,32 @@ test('private offer visibility follows the member across devices and isolates ot
     await as('first phone')
     assert.deepEqual((await profile()).preset, { title: 'Test' })
     assert.equal((await profile()).showPreset, true)
+    await db.exec(`reset role;
+      create table bytovka.members(id uuid primary key,home_id uuid);
+      insert into bytovka.members values(md5('first member')::uuid,md5('home1')::uuid),(md5('second member')::uuid,md5('home2')::uuid);`)
+    await db.exec(
+      await readFile(
+        new URL(
+          '../supabase/migrations/202612100002_author_collection.sql',
+          import.meta.url,
+        ),
+        'utf8',
+      ),
+    )
+    assert.equal(
+      (await db.query('select * from bytovka.author_collection')).rows.length,
+      0,
+    )
+    await db.exec(
+      `insert into bytovka.author_collection values(true,'[{"id":"published"}]'); set role authenticated;`,
+    )
+    await as('other household')
+    assert.deepEqual((await profile()).preset.recipes, [{ id: 'published' }])
+    assert.equal((await profile()).bankOwner, false)
+    await db.exec('select public.bytovka_set_preset_visibility(false)')
+    assert.equal((await profile()).showPreset, false)
+    await as('first phone')
+    assert.equal((await profile()).showPreset, true)
     await db.exec('set role anon')
     await assert.rejects(
       db.exec('select public.bytovka_set_preset_visibility(false)'),
