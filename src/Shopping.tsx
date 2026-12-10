@@ -6,6 +6,7 @@ import {
   displayQty,
   id,
   ingredients,
+  hasUnmeasuredStock,
   key,
   shopping,
   type Ingredient,
@@ -558,6 +559,9 @@ export function Shopping({ c }: { c: Controls }) {
                           ? ' · для меню'
                           : ' · вручную'}
                       </p>
+                      {hasUnmeasuredStock(h, i.name) && (
+                        <small>Есть в запасах · уточните количество</small>
+                      )}
                       {h.extra.some((x) => key(x) === k && !x.checked) && (
                         <button
                           className="text"

@@ -16,6 +16,7 @@ export type Ingredient = {
   optional?: boolean
   alternatives?: string[]
 }
+export type StockItem = Ingredient | { name: string; qty: null; unit: '' }
 export type Recipe = {
   description?: string
   image?: string
@@ -92,7 +93,7 @@ export type Product = {
 export type Home = {
   deliveries?: Delivery[]
   cleanupAfterCooking?: boolean
-  finishedStock?: (Ingredient & { id: string })[]
+  finishedStock?: (StockItem & { id: string })[]
   weightBias?: number
   store?: string
   products?: Record<string, Product>
@@ -104,7 +105,7 @@ export type Home = {
   weekIncludedRecipes?: Record<string, string[]>
   weekExcludedRecipes?: Record<string, string[]>
   slots: Slot[]
-  stock: Ingredient[]
+  stock: StockItem[]
   extra: Extra[]
   work: Work[]
   approved: string[]
@@ -368,10 +369,44 @@ export function ingredients(text: string): Ingredient[] {
 }
 export const displayQty = (q: number) =>
   new Intl.NumberFormat('ru', { maximumFractionDigits: 2 }).format(q)
-export function addStock(h: Home, item: Ingredient) {
-  const existing = h.stock.find((i) => key(i) === key(item))
-  if (existing) existing.qty += item.qty
+const stockName = (name: string) => name.trim().toLocaleLowerCase('ru')
+export function hasUnmeasuredStock(home: Home, name: string) {
+  return home.stock.some(
+    (row) => row.qty === null && stockName(row.name) === stockName(name),
+  )
+}
+export function stockAmount(item: StockItem) {
+  return item.qty === null
+    ? 'Есть · количество не указано'
+    : displayQty(item.qty) + ' ' + item.unit
+}
+export function addStock(h: Home, item: StockItem) {
+  const name = stockName(item.name)
+  if (item.qty === null) {
+    if (
+      h.stock.some(
+        (row) =>
+          stockName(row.name) === name && (row.qty === null || row.qty > 0),
+      )
+    )
+      return
+    h.stock = h.stock.filter(
+      (row) => stockName(row.name) !== name || row.qty !== 0,
+    )
+    h.stock.push({ ...item })
+    return
+  }
+  h.stock = h.stock.filter(
+    (row) => row.qty !== null || stockName(row.name) !== name,
+  )
+  const existing = h.stock.find((row) => key(row) === key(item))
+  if (existing && existing.qty !== null) existing.qty += item.qty
   else h.stock.push({ ...item })
+}
+export function confirmStock(h: Home, item: StockItem) {
+  if (item.qty !== null)
+    h.stock = h.stock.filter((row) => key(row) !== key(item))
+  addStock(h, item)
 }
 export function invalidate(h: Home, date: string) {
   h.approved = h.approved.filter((w) => w !== monday(date))
@@ -701,7 +736,7 @@ export function shopping(h: Home, from: string, days: number) {
   }
   for (const i of h.stock) {
     const v = sum.get(key(i))
-    if (v) v.qty -= i.qty
+    if (v && i.qty !== null) v.qty -= i.qty
   }
   return [...sum.values()].filter((i) => i.qty > 0.0001)
 }
@@ -879,7 +914,7 @@ export function cookBatch(
   root.deductions = []
   for (const item of root.actualItems) {
     const stock = h.stock.find((s) => key(s) === key(item))
-    if (!stock || stock.qty <= 0) continue
+    if (!stock || stock.qty === null || stock.qty <= 0) continue
     const used = Math.min(stock.qty, item.qty)
     stock.qty -= used
     root.deductions.push({ name: stock.name, unit: stock.unit, qty: used })

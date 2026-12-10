@@ -13,7 +13,7 @@ const displayStore = {
   address: 'Москва, Уральская, 3',
   format: 'super',
 }
-async function device(browser, db, id) {
+async function device(browser, db, id, clockTime) {
   await db.query('insert into auth.users values($1)', [id])
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
@@ -21,7 +21,8 @@ async function device(browser, db, id) {
   })
   const page = await context.newPage()
   page.setDefaultTimeout(7500)
-  const now = Math.floor(Date.now() / 1000)
+  if (clockTime) await page.clock.install({ time: new Date(clockTime) })
+  const now = Math.floor((clockTime ?? Date.now()) / 1000)
   const token = [
     'eyJhbGciOiJIUzI1NiJ9',
     Buffer.from(
@@ -334,17 +335,31 @@ test('auto and manual picks, cart review, actual delivery weights and multi-phot
       }
       throw Error(data.action)
     })
+    const photoQuota = {
+      limit: 100,
+      remaining: 100,
+      resetAt: new Date(
+        Date.UTC(
+          new Date().getUTCFullYear(),
+          new Date().getUTCMonth(),
+          new Date().getUTCDate() + 1,
+        ),
+      ).toISOString(),
+    }
     await page.route(
       '**/functions/v1/household-food-assistant',
       async (route) => {
         const data = route.request().postDataJSON()
         if (data.action === 'status')
-          return route.fulfill({ json: { enabled: true } })
+          return route.fulfill({ json: { enabled: true, quota: photoQuota } })
         imageCount = data.images.length
         assert.ok(
           data.images.every((x) => x.startsWith('data:image/jpeg;base64,')),
         )
-        return route.fulfill({ json: { names: ['Яблоко', 'Лук'] } })
+        photoQuota.remaining--
+        return route.fulfill({
+          json: { names: ['Яблоко', 'Лук'], quota: photoQuota },
+        })
       },
     )
     await settings(page)
@@ -455,12 +470,113 @@ test('auto and manual picks, cart review, actual delivery weights and multi-phot
     await b('Убрать фото полка2.png').click()
     await b('Отправить фото и разобрать').click()
     const apple = page.getByRole('checkbox', { name: 'Яблоко' })
-    await apple.check()
-    await page.getByLabel('Название продукта').fill('Яблоки')
-    await page.getByLabel('Остаток', { exact: true }).fill('4')
+    assert.equal(await apple.isChecked(), true)
+    await page
+      .getByText('Уточнить название или количество', { exact: true })
+      .first()
+      .click()
+    await page.getByLabel('Название продукта').first().fill('Яблоки')
+    await page.getByLabel('Остаток', { exact: true }).first().fill('4')
     await asButton(page.getByRole('dialog'), 'Добавить в запасы').click()
     await page.getByRole('button', { name: /Яблоки 4 шт/ }).waitFor()
+    await page
+      .getByRole('button', { name: /Лук Есть · количество не указано/ })
+      .waitFor()
     assert.equal(imageCount, 2)
+  } finally {
+    await browser.close()
+    await db.close()
+  }
+})
+
+test('both assistant modes show the house quota, disable at zero, refresh at midnight and confirm unmeasured stock', async () => {
+  const db = await localHome(),
+    browser = await chromium.launch({
+      channel: 'chrome',
+      ...(process.env.CHROME_PATH && {
+        executablePath: process.env.CHROME_PATH,
+      }),
+    })
+  try {
+    const code = randomUUID()
+    await db.query(
+      "insert into bytovka.invites(token_hash,expires_at) values(extensions.digest($1,'sha256'),now()+interval '1 day')",
+      [code],
+    )
+    const reset = Date.parse('2026-12-11T00:00:00Z')
+    const page = await device(browser, db, randomUUID(), reset - 120000)
+    await enter(page, 'Повар', code)
+    const b = (name) => asButton(page, name)
+    let remaining = 1,
+      resetAt = new Date(reset).toISOString(),
+      technical = false,
+      calls = 0
+    await page.route(
+      '**/functions/v1/household-food-assistant',
+      async (route) => {
+        const action = route.request().postDataJSON().action
+        const quota = () => ({ remaining, limit: 100, resetAt })
+        if (action === 'status')
+          return route.fulfill({ json: { quota: quota(), enabled: true } })
+        calls++
+        if (technical)
+          return route.fulfill({
+            status: 502,
+            json: {
+              quota: quota(),
+              error: 'Не удалось получить ответ от модели. Попытка возвращена.',
+            },
+          })
+        assert.ok(remaining > 0)
+        remaining--
+        return route.fulfill({
+          json: { quota: quota(), names: ['Картофель', 'Лук'] },
+        })
+      },
+    )
+    await b('Еда').click()
+    await b('Рецепты').click()
+    await b('Кухонный помощник').click()
+    await page
+      .getByText('Осталось 1 из 100 попыток на дом · обновится в 03:00 МСК')
+      .waitFor()
+    await b('Продукты на фото').click()
+    const file = page.locator('input[type=file]')
+    const png = await page.evaluate(
+      () => document.createElement('canvas').toDataURL().split(',')[1],
+    )
+    await file.setInputFiles({
+      name: 'полка.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(png, 'base64'),
+    })
+    technical = true
+    await b('Отправить фото и разобрать').click()
+    await page
+      .getByRole('alert')
+      .filter({ hasText: 'Попытка возвращена' })
+      .waitFor()
+    assert.equal(await b('Отправить фото и разобрать').isEnabled(), true)
+    technical = false
+    await b('Отправить фото и разобрать').click()
+    await page.getByText(/Осталось 0 из 100/).waitFor()
+    assert.equal(await b('Отправить фото и разобрать').isDisabled(), true)
+    await b('Придумать блюдо').click()
+    await page.getByLabel('Из чего хотите приготовить?').fill('Суп')
+    assert.equal(await b('Предложить рецепт').isDisabled(), true)
+    remaining = 100
+    resetAt = new Date(reset + 86400000).toISOString()
+    await page.clock.fastForward(121000)
+    await page.getByText(/Осталось 100 из 100/).waitFor()
+    assert.equal(await b('Предложить рецепт').isEnabled(), true)
+    await b('Продукты на фото').click()
+    await b('Отправить фото и разобрать').click()
+    await b('Добавить в запасы').click()
+    await asButton(page.getByRole('navigation'), 'Покупки').click()
+    await b('Запасы').click()
+    for (const name of ['Картофель', 'Лук'])
+      await b(name + ' Есть · количество не указано').waitFor()
+    assert.equal(calls, 3)
   } finally {
     await browser.close()
     await db.close()

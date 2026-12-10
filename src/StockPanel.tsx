@@ -1,16 +1,16 @@
 import { useState } from 'react'
 import {
   addStock,
-  displayQty,
+  stockAmount,
   id,
   key,
   type Home,
-  type Ingredient,
+  type StockItem,
 } from './domain'
 import { Action, Confirm, fd, FieldGrid, Panel } from './ui'
 import type { Controls } from './types'
 
-function finishStock(home: Home, items: Ingredient[]) {
+function finishStock(home: Home, items: StockItem[]) {
   const keys = new Set(items.map(key))
   const removed = home.stock
     .filter((item) => keys.has(key(item)))
@@ -20,7 +20,7 @@ function finishStock(home: Home, items: Ingredient[]) {
   return removed
 }
 
-function StockEditor({ c, item }: { c: Controls; item: Ingredient }) {
+function StockEditor({ c, item }: { c: Controls; item: StockItem }) {
   const [error, setError] = useState('')
   return (
     <form
@@ -28,16 +28,27 @@ function StockEditor({ c, item }: { c: Controls; item: Ingredient }) {
         e.preventDefault()
         const form = new FormData(e.currentTarget)
         const name = fd(form, 'name'),
-          unit = fd(form, 'unit'),
-          qty = Number(form.get('qty'))
-        if (!name || !unit || !Number.isFinite(qty) || qty < 0) {
-          setError('Укажите название, количество и единицу измерения.')
+          raw = fd(form, 'qty'),
+          unit = fd(form, 'unit')
+        const qty = raw ? Number(raw) : null
+        if (
+          !name ||
+          (qty !== null && (!unit || !Number.isFinite(qty) || qty < 0))
+        ) {
+          setError(
+            'Укажите название. Для измеренного остатка нужны количество и единица.',
+          )
           return
         }
         if (
           await c.save((home) => {
             home.stock = home.stock.filter((i) => key(i) !== key(item))
-            addStock(home, { ...item, name, unit, qty })
+            addStock(
+              home,
+              qty === null
+                ? { name, unit: '', qty: null }
+                : { name, unit, qty },
+            )
           })
         )
           c.close()
@@ -55,13 +66,17 @@ function StockEditor({ c, item }: { c: Controls; item: Ingredient }) {
             type="number"
             step="any"
             min="0"
-            required
-            defaultValue={item.qty}
+            defaultValue={item.qty ?? ''}
           />
         </label>
         <label>
           Единица
-          <input name="unit" required maxLength={20} defaultValue={item.unit} />
+          <input
+            name="unit"
+            maxLength={20}
+            defaultValue={item.unit}
+            placeholder="г, мл, шт"
+          />
         </label>
       </FieldGrid>
       {error && <p role="alert">{error}</p>}
@@ -113,9 +128,7 @@ export function StockPanel({ c }: { c: Controls }) {
               >
                 <span>
                   <strong>{item.name}</strong>
-                  <small>
-                    {displayQty(item.qty)} {item.unit}
-                  </small>
+                  <small>{stockAmount(item)}</small>
                 </span>
               </button>
               <Action
@@ -147,9 +160,7 @@ export function StockPanel({ c }: { c: Controls }) {
             <div key={item.id} className="row">
               <span className="flex">
                 {item.name}
-                <small>
-                  {displayQty(item.qty)} {item.unit}
-                </small>
+                <small>{stockAmount(item)}</small>
               </span>
               <Action variant="quiet" onClick={() => restore(item.id)}>
                 Восстановить
