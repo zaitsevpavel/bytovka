@@ -72,9 +72,12 @@ export function DeliveryRow({
         </label>
       </FieldGrid>
       <div className="actions">
-        <button className="primary">Принять в запасы</button>
+        <button className="primary" disabled={c.saving}>
+          Принять в запасы
+        </button>
         <button
           type="button"
+          disabled={c.saving}
           onClick={() =>
             c.save((home) => {
               const current = home.deliveries

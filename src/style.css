@@ -411,6 +411,7 @@ small,
   font-size: 0.8rem;
 }
 .toast {
+  pointer-events: none;
   position: fixed;
   z-index: 12;
   left: 50%;

@@ -6,6 +6,7 @@ export type Controls = {
   v: View
   day: string
   demo: boolean
+  saving: boolean
   save: (edit: (h: Home) => void) => Promise<boolean>
   notify: (s: string) => void
   show: (
