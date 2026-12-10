@@ -1,21 +1,29 @@
 import { FieldGrid } from './ui'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { db } from './backend'
-import { id, key, type Ingredient, type Recipe } from './domain'
+import { id, key, confirmStock, type StockItem, type Recipe } from './domain'
 import { adaptDairy } from './diet'
 import { usePersonal } from './PersonalSettings'
 import type { Controls } from './types'
 
+type Quota = { limit: number; remaining: number; resetAt: string }
 async function request(action: string, payload: Record<string, unknown> = {}) {
   const { data, error } = await db.functions.invoke(
     'household-food-assistant',
     { body: { action, ...payload } },
   )
-  if (error || data?.error)
-    throw Error(data?.error || 'Нет ответа от помощника.')
-  return data
+  if (!error) return data
+  if (error.context instanceof Response) {
+    const details = await error.context.json().catch(() => null)
+    if (details?.error) return details
+  }
+  throw Error('Нет ответа от помощника.')
 }
-
+const moscowTime = new Intl.DateTimeFormat('ru-RU', {
+  hour: '2-digit',
+  minute: '2-digit',
+  timeZone: 'Europe/Moscow',
+})
 async function photoData(file: File) {
   if (file.size > 20_000_000) throw Error('Выберите снимок размером до 20 МБ.')
   const url = URL.createObjectURL(file)
@@ -57,22 +65,65 @@ export function AssistantFood({
   const [photos, setPhotos] = useState<File[]>([])
   const [selected, setSelected] = useState<string[]>([])
   const { profile } = usePersonal(c)
-  useEffect(() => {
-    let active = true
-    request('status')
-      .then((r) => {
-        if (active) setEnabled(r.enabled === true)
-      })
-      .catch(() => {
-        if (active) fail('Не удалось проверить доступность помощника.')
-      })
-    return () => {
-      active = false
+  const [quota, setQuota] = useState<Quota | null>(null)
+  const [quotaError, setQuotaError] = useState('')
+  const statusRequest = useRef(0)
+  const sending = useRef(false)
+  const refresh = useCallback(async () => {
+    if (sending.current) return
+    const generation = ++statusRequest.current
+    try {
+      const result = await request('status')
+      if (generation !== statusRequest.current) return
+      if (result?.error || !result?.quota)
+        throw Error(result?.error || 'Не удалось проверить лимит помощника.')
+      setQuota(result.quota)
+      setEnabled(result.enabled === true)
+      setQuotaError('')
+    } catch (e) {
+      if (generation === statusRequest.current) {
+        setQuota(null)
+        setQuotaError(
+          e instanceof Error
+            ? e.message
+            : 'Не удалось проверить лимит помощника.',
+        )
+      }
     }
   }, [])
-
+  useEffect(() => {
+    void refresh()
+    const visible = () => {
+      if (!document.hidden) void refresh()
+    }
+    const timer = window.setInterval(visible, 30000)
+    document.addEventListener('visibilitychange', visible)
+    window.addEventListener('focus', visible)
+    return () => {
+      ++statusRequest.current
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', visible)
+      window.removeEventListener('focus', visible)
+    }
+  }, [refresh])
+  useEffect(() => {
+    if (!quota) return
+    const timer = setTimeout(
+      () => void refresh(),
+      Math.max(500, Date.parse(quota.resetAt) - Date.now() + 150),
+    )
+    return () => clearTimeout(timer)
+  }, [quota, refresh])
+  const retryQuota = quotaError && (
+    <p role="alert">
+      {quotaError}{' '}
+      <button type="button" onClick={() => void refresh()}>
+        Проверить ещё раз
+      </button>
+    </p>
+  )
   if (enabled === null)
-    return <p role="status">{error || 'Проверяем доступность…'}</p>
+    return retryQuota || <p role="status">Проверяем доступность…</p>
   if (!enabled)
     return (
       <p>
@@ -108,7 +159,9 @@ export function AssistantFood({
         key={mode}
         onSubmit={async (e) => {
           e.preventDefault()
-          if (busy) return
+          if (sending.current || !quota || quota.remaining <= 0) return
+          sending.current = true
+          ++statusRequest.current
           const form = new FormData(e.currentTarget)
           setBusy(true)
           fail('')
@@ -116,8 +169,20 @@ export function AssistantFood({
           setDish(null)
           setSelected([])
           try {
+            const send = async (
+              action: string,
+              payload: Record<string, unknown>,
+            ) => {
+              const result = await request(action, payload)
+              if (result?.quota) {
+                setQuota(result.quota)
+                setQuotaError('')
+              }
+              if (result?.error) throw Error(result.error)
+              return result
+            }
             if (mode === 'dish') {
-              const r = await request('dish', {
+              const r = await send('dish', {
                 prompt: String(form.get('prompt')).trim(),
               })
               setDish(
@@ -130,8 +195,9 @@ export function AssistantFood({
               if (!photos.length) throw Error('Выберите фото.')
               const images: string[] = []
               for (const file of photos) images.push(await photoData(file))
-              const r = await request('photo', { images })
+              const r = await send('photo', { images })
               setNames(r.names)
+              setSelected(r.names)
             }
           } catch (ex) {
             fail(
@@ -140,7 +206,9 @@ export function AssistantFood({
                 : 'Не удалось обработать запрос.',
             )
           } finally {
+            sending.current = false
             setBusy(false)
+            void refresh()
           }
         }}
       >
@@ -210,9 +278,21 @@ export function AssistantFood({
             : 'Уменьшенные снимки будут отправлены'}{' '}
           в OpenAI. Бытовка сохранит только то, что вы подтвердите.
         </p>
+        {quota && (
+          <p className="byline" role="status">
+            Осталось {quota.remaining} из {quota.limit} попыток на дом ·
+            обновится в {moscowTime.format(new Date(quota.resetAt))} МСК
+          </p>
+        )}
+        {retryQuota}
         <button
           className="primary"
-          disabled={busy || (mode === 'dish' ? !profile : !photos.length)}
+          disabled={
+            busy ||
+            !quota ||
+            quota.remaining === 0 ||
+            (mode === 'dish' ? !profile : !photos.length)
+          }
         >
           {busy
             ? 'Обрабатываем…'
@@ -242,17 +322,19 @@ export function AssistantFood({
           onSubmit={async (e) => {
             e.preventDefault()
             const f = new FormData(e.currentTarget)
-            const rows: Ingredient[] = []
+            const rows: StockItem[] = []
             for (const [i, detected] of names.entries()) {
               if (!selected.includes(detected)) continue
               const name = String(f.get('name-' + i) || '').trim()
               if (!name) return fail('Введите название продукта.')
-              const qty = Number(f.get('qty-' + i))
-              if (!Number.isFinite(qty) || qty <= 0) {
-                fail('Укажите фактическое количество для выбранных продуктов.')
-                return
-              }
-              const item = { name, qty, unit: String(f.get('unit-' + i)) }
+              const raw = String(f.get('qty-' + i) || '').trim()
+              const qty = raw ? Number(raw) : null
+              if (qty !== null && (!Number.isFinite(qty) || qty <= 0))
+                return fail('Количество должно быть больше нуля.')
+              const item: StockItem =
+                qty === null
+                  ? { name, unit: '', qty: null }
+                  : { name, qty, unit: String(f.get('unit-' + i)) }
               if (rows.some((row) => key(row) === key(item)))
                 return fail('Объедините одинаковые продукты в одну строку.')
               rows.push(item)
@@ -260,11 +342,7 @@ export function AssistantFood({
             if (!rows.length) return
             if (
               await c.save((h) => {
-                for (const item of rows) {
-                  const present = h.stock.find((r) => key(r) === key(item))
-                  if (present) present.qty = item.qty
-                  else h.stock.push(item)
-                }
+                for (const item of rows) confirmStock(h, item)
                 h.cartTransferred = ''
                 h.cartConfirmed = ''
               })
@@ -276,8 +354,9 @@ export function AssistantFood({
         >
           <h3>Сверить остатки</h3>
           <p>
-            Отметьте продукты и введите общий остаток. Это количество заменит
-            прежнее значение в тех же единицах.
+            Подтвердите продукты, которые у вас есть. Количество можно оставить
+            пустым. Если укажете общий остаток, он заменит прежнее значение в
+            тех же единицах.
           </p>
           {names.map((name, i) => (
             <div key={name}>
@@ -296,7 +375,8 @@ export function AssistantFood({
                 {name}
               </label>
               {selected.includes(name) && (
-                <>
+                <details>
+                  <summary>Уточнить название или количество</summary>
                   <label>
                     Название продукта
                     <input
@@ -314,7 +394,7 @@ export function AssistantFood({
                         step="any"
                         min="0.001"
                         max="100000"
-                        required
+                        placeholder="Необязательно"
                         name={'qty-' + i}
                       />
                     </label>
@@ -327,7 +407,7 @@ export function AssistantFood({
                       </select>
                     </label>
                   </FieldGrid>
-                </>
+                </details>
               )}
             </div>
           ))}

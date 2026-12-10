@@ -73,3 +73,21 @@ test('Undo, repeat completion, skip and delete a series preserve history and nev
   assert.deepEqual(h.tasks, [t])
   assert.equal(h.work.length, 1)
 })
+
+test('unmeasured stock is present without invented quantities and keeps known measurements', async () => {
+  const { initial, addStock, confirmStock, stockAmount } = await import(
+    '../src/domain.ts'
+  )
+  const h = initial('UTC'),
+    presence = { name: 'Лук', qty: null, unit: '' }
+  confirmStock(h, presence)
+  confirmStock(h, { ...presence, name: 'лук' })
+  assert.equal(h.stock.length, 1)
+  assert.equal(stockAmount(h.stock[0]), 'Есть · количество не указано')
+  const known = { name: 'Лук', qty: 300, unit: 'г' }
+  addStock(h, known)
+  confirmStock(h, presence)
+  assert.deepEqual(h.stock, [known])
+  confirmStock(h, { ...known, qty: 120 })
+  assert.equal(h.stock[0].qty, 120)
+})
