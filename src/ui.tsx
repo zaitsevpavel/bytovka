@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ReactNode } from 'react'
 export function Icon({ name, size = 21 }: { name: string; size?: number }) {
   const paths: Record<string, string> = {
     home: 'M3 11l9-8 9 8v9H14v-6h-4v6H3z',
@@ -8,6 +8,7 @@ export function Icon({ name, size = 21 }: { name: string; size?: number }) {
     settings: 'M4 6h16M4 12h16M4 18h16M8 3v6M16 9v6M9 15v6',
     plus: 'M12 5v14M5 12h14',
     close: 'M6 6l12 12M18 6L6 18',
+    camera: 'M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
     clock: 'M12 5v7l4 2M12 2a10 10 0 1 0 .1 0',
     leaf: 'M20 3C9 3 3 8 6 15s14 3 14-12zM5 21l11-13',
     check: 'M4 12l5 5L20 6',
@@ -36,23 +37,26 @@ export function Sheet({
   title,
   close,
   children,
+  active = true,
 }: {
+  active?: boolean
   title: string
   close: () => void
   children: ReactNode
 }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const heading = useId()
   useEffect(() => {
     const el = ref.current
-    if (!el?.open) el?.showModal()
+    if (active && !el?.open) el?.showModal()
     return () => {
       el?.close()
     }
-  }, [])
+  }, [active])
   return (
     <dialog
       ref={ref}
-      aria-labelledby="sheet-title"
+      aria-labelledby={heading}
       onCancel={(e) => {
         e.preventDefault()
         close()
@@ -63,7 +67,7 @@ export function Sheet({
     >
       <section className="sheet">
         <div className="sheethead">
-          <h2 id="sheet-title">{title}</h2>
+          <h2 id={heading}>{title}</h2>
           <button className="icon" aria-label="Закрыть" onClick={close}>
             <Icon name="close" />
           </button>

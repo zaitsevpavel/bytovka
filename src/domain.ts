@@ -77,6 +77,7 @@ export type Slot = {
 export type Work = { task: string; who: string; weight: number; when: string }
 export type Extra = Ingredient & { id: string; checked: boolean }
 export type Product = {
+  source?: 'auto' | 'manual' | 'ordered'
   id: string
   name: string
   price: number | null

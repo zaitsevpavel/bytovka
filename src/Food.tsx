@@ -210,11 +210,13 @@ function SlotEditor({
   date,
   known,
   existing,
+  onSaved,
 }: {
   c: Controls
   date: string
   known?: Recipe
   existing?: Slot
+  onSaved?: () => void
 }) {
   const h = c.v.doc
   const { profile, error } = usePersonal(c)
@@ -321,6 +323,7 @@ function SlotEditor({
               return
             }
             if (existing) {
+              slot.id = existing.id
               invalidateBatch(d, existing, c.day)
               removeSlots(d, new Set([existing.id]), slot, c.day)
             }
@@ -328,7 +331,7 @@ function SlotEditor({
             invalidateBatch(d, slot, c.day)
           })
         )
-          c.close()
+          (onSaved ?? c.close)()
       }}
     >
       <FieldGrid singleOnMobile>
@@ -552,9 +555,14 @@ function ReplaceMeal({ c, slot }: { c: Controls; slot: Slot }) {
       <Action
         variant="quiet"
         onClick={() =>
-          c.show(
+          c.push(
             'Изменить приём пищи',
-            <SlotEditor c={c} date={slot.date} existing={slot} />,
+            <SlotEditor
+              c={c}
+              date={slot.date}
+              existing={slot}
+              onSaved={() => c.back(2)}
+            />,
           )
         }
       >
@@ -565,20 +573,25 @@ function ReplaceMeal({ c, slot }: { c: Controls; slot: Slot }) {
 }
 
 function openMeal(c: Controls, slot: Slot) {
-  c.show(slot.recipe.title, (current) => {
-    const row = current.v.doc.slots.find((s) => s.id === slot.id)
-    return row ? (
-      <RecipeView
-        key={row.id + current.v.revision}
-        c={current}
-        r={row.recipe}
-        date={row.date}
-        slot={row}
-      />
-    ) : (
-      <p>Приём пищи уже убран из меню.</p>
-    )
-  })
+  c.push(
+    (current) =>
+      current.v.doc.slots.find((s) => s.id === slot.id)?.recipe.title ??
+      slot.recipe.title,
+    (current) => {
+      const row = current.v.doc.slots.find((s) => s.id === slot.id)
+      return row ? (
+        <RecipeView
+          key={row.id + current.v.revision}
+          c={current}
+          r={row.recipe}
+          date={row.date}
+          slot={row}
+        />
+      ) : (
+        <p>Приём пищи уже убран из меню.</p>
+      )
+    },
+  )
 }
 
 function MealRow({ c, slot }: { c: Controls; slot: Slot }) {
@@ -658,7 +671,7 @@ function Composition({ c, slot }: { c: Controls; slot: Slot }) {
             invalidateBatch(h, row, c.day)
           })
         )
-          openMeal(c, slot)
+          c.close()
       }}
     >
       <IngredientChoices recipe={slot.recipe} omitted={slot.omitted} />
@@ -788,10 +801,9 @@ function RecipeView({
             {!root?.cooked && (
               <button
                 onClick={() =>
-                  c.show(
+                  c.push(
                     'Состав на этот день',
                     <Composition c={c} slot={slot} />,
-                    () => openMeal(c, slot),
                   )
                 }
               >
@@ -898,17 +910,21 @@ function RecipeView({
                     const affected = h.slots.filter(
                       (s) => s.batch === slot.batch && s.served,
                     )
+                    const confirmUndo = affected.length > 0 || !slot.deductions
                     const undo = async () => {
-                      if (await c.save((d) => undoCooking(d, slot.id)))
-                        openMeal(c, slot)
+                      if (
+                        (await c.save((d) => undoCooking(d, slot.id))) &&
+                        confirmUndo
+                      )
+                        c.close()
                     }
-                    if (affected.length || !slot.deductions) {
-                      c.show(
+                    if (confirmUndo) {
+                      c.push(
                         'Отменить отметку о готовке?',
                         <Confirm
                           message="Отметить блюдо как неприготовленное?"
                           accept={undo}
-                          cancel={() => openMeal(c, slot)}
+                          cancel={c.close}
                         >
                           {!!affected.length && (
                             <p>
@@ -927,7 +943,6 @@ function RecipeView({
                             </p>
                           )}
                         </Confirm>,
-                        () => openMeal(c, slot),
                       )
                     } else await undo()
                   }}
@@ -938,18 +953,15 @@ function RecipeView({
                 <button
                   className="primary"
                   onClick={async () => {
-                    if (
-                      await c.save((d) =>
-                        cookBatch(
-                          d,
-                          slot,
-                          c.v.me,
-                          c.day,
-                          c.v.members.find((m) => m.id !== c.v.me)?.id || '',
-                        ),
-                      )
+                    await c.save((d) =>
+                      cookBatch(
+                        d,
+                        slot,
+                        c.v.me,
+                        c.day,
+                        c.v.members.find((m) => m.id !== c.v.me)?.id || '',
+                      ),
                     )
-                      openMeal(c, slot)
                   }}
                 >
                   Приготовили
@@ -958,7 +970,7 @@ function RecipeView({
             <button
               disabled={slot.mode === 'Готовить' ? slot.cooked : slot.served}
               onClick={() =>
-                c.show('Заменить блюдо', <ReplaceMeal c={c} slot={slot} />)
+                c.push('Заменить блюдо', <ReplaceMeal c={c} slot={slot} />)
               }
             >
               Заменить

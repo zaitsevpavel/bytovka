@@ -192,6 +192,32 @@ function RemoveCollection({
   )
 }
 
+function CleanupSetting({ c }: { c: Controls }) {
+  const [pendingCleanup, setPendingCleanup] = useState<boolean | null>(null)
+  return (
+    <label className="draftcheck">
+      <input
+        type="checkbox"
+        name="cleanup"
+        checked={pendingCleanup ?? !!c.v.doc.cleanupAfterCooking}
+        disabled={pendingCleanup !== null}
+        onChange={async (e) => {
+          const checked = e.target.checked
+          setPendingCleanup(checked)
+          try {
+            await c.save((h) => {
+              h.cleanupAfterCooking = checked
+            })
+          } finally {
+            setPendingCleanup(null)
+          }
+        }}
+      />
+      После готовки добавлять дело «Убрать кухню и помыть посуду»
+    </label>
+  )
+}
+
 export function PersonalSettings({ c }: { c: Controls }) {
   const { profile, error } = usePersonal(c)
   const [busy, wait] = useState(false)
@@ -225,6 +251,7 @@ export function PersonalSettings({ c }: { c: Controls }) {
             При планировании заменять обычное молоко и творог на безлактозные.
             Состав остальных продуктов можно уточнить в рецепте.
           </p>
+          <CleanupSetting c={c} />
           {!!profile.preset?.recipes.length && (
             <CollectionSettings
               c={c}

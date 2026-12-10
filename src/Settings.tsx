@@ -185,7 +185,6 @@ export function Settings({ c, leave }: { c: Controls; leave: () => void }) {
           }
           if (
             await c.save((h) => {
-              h.cleanupAfterCooking = f.has('cleanup')
               h.tz = tz
               h.quietStart = start
               h.quietEnd = end
@@ -195,14 +194,6 @@ export function Settings({ c, leave }: { c: Controls; leave: () => void }) {
             c.close()
         }}
       >
-        <label className="draftcheck">
-          <input
-            type="checkbox"
-            name="cleanup"
-            defaultChecked={!!c.v.doc.cleanupAfterCooking}
-          />
-          После готовки добавлять дело «Убрать кухню и помыть посуду»
-        </label>
         <label>
           Часовой пояс дома
           <input name="tz" defaultValue={c.v.doc.tz} required />
@@ -254,7 +245,9 @@ export function Settings({ c, leave }: { c: Controls; leave: () => void }) {
         className="text"
         onClick={() => {
           const back = () =>
-            c.show('Дом и участники', <Settings c={c} leave={leave} />)
+            c.show('Дом и участники', (current) => (
+              <Settings c={current} leave={leave} />
+            ))
           if (c.demo) leave()
           else
             c.show(

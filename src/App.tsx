@@ -1,8 +1,10 @@
+import { purchaseRows } from './purchase'
 import { overdueBatch } from './menu'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { db, enter, humanError, read, rpc, type View } from './backend'
 import {
   initial,
+  key,
   id,
   monday,
   newSlot,
@@ -15,13 +17,13 @@ import { Icon, pretty, Sheet, fd, PageHeader, Panel } from './ui'
 import { TaskEditor, TaskRow, Tasks } from './Tasks'
 import { Food } from './Food'
 import { Shopping } from './Shopping'
-import type { Controls } from './types'
+import type { Controls, SheetTitle } from './types'
 import { Settings } from './Settings'
 const screens = [
   ['home', 'Сегодня'],
   ['food', 'Еда'],
-  ['tasks', 'Дела'],
   ['shop', 'Покупки'],
+  ['tasks', 'Дела'],
 ] as const
 type Screen = (typeof screens)[number][0]
 const cache = 'bytovka-view-v1',
@@ -100,11 +102,15 @@ export default function App() {
     [loading, start] = useState(true),
     [offline, setOffline] = useState(!navigator.onLine),
     [note, notify] = useState(''),
-    [modal, setModal] = useState<{
-      title: string
-      node: ReactNode | ((current: Controls) => ReactNode)
-      dismiss?: () => void
-    } | null>(null)
+    [sheets, setSheets] = useState<
+      {
+        id: number
+        title: SheetTitle
+        node: ReactNode | ((current: Controls) => ReactNode)
+        dismiss?: () => void
+      }[]
+    >([])
+  const sheetId = useRef(0)
   const current = useRef<View | null>(null),
     pending = useRef(false),
     demoRef = useRef(false),
@@ -122,9 +128,18 @@ export default function App() {
     history.replaceState(null, '', '#' + next)
     window.scrollTo({ top: 0 })
   }
-  const close = useCallback(() => setModal(null), []),
-    show: Controls['show'] = (title, node, dismiss) =>
-      setModal({ title, node, dismiss })
+  const close = useCallback(() => setSheets([]), [])
+  const back = useCallback(
+    (levels: number) => setSheets((stack) => stack.slice(0, -levels)),
+    [],
+  )
+  const closeSheet = useCallback(() => back(1), [back])
+  const show: Controls['show'] = (title, node, dismiss) =>
+    setSheets([{ id: ++sheetId.current, title, node, dismiss }])
+  const push: Controls['push'] = (title, node, dismiss) => {
+    const sheet = { id: ++sheetId.current, title, node, dismiss }
+    setSheets((stack) => [...stack, sheet])
+  }
   const clearPrivateView = useCallback(() => {
     readSequence.current++
     localStorage.removeItem(cache)
@@ -327,7 +342,18 @@ export default function App() {
   }
   const day = v ? today(v.doc.tz) : '',
     c: Controls | null = v
-      ? { v, day, demo, save, notify, show, close, refresh }
+      ? {
+          v,
+          day,
+          demo,
+          save,
+          notify,
+          show,
+          push,
+          back,
+          close: closeSheet,
+          refresh,
+        }
       : null
   useEffect(() => {
     const [screen, task] = location.hash.slice(1).split('/')
@@ -362,7 +388,9 @@ export default function App() {
             className="icon"
             aria-label="Настройки дома"
             onClick={() =>
-              show('Дом и участники', <Settings c={c} leave={leave} />)
+              show('Дом и участники', (current) => (
+                <Settings c={current} leave={leave} />
+              ))
             }
           >
             <Icon name="settings" />
@@ -518,12 +546,11 @@ export default function App() {
                       <strong>Чего не хватает</strong>
                       <small>
                         В списке покупок ·{' '}
-                        {shopping(v.doc, day, 7).filter(
-                          (i) =>
-                            !v.doc.hidden.includes(
-                              i.name.toLowerCase() + '|' + i.unit,
-                            ),
-                        ).length + v.doc.extra.filter((i) => !i.checked).length}
+                        {
+                          purchaseRows(v.doc, shopping(v.doc, day, 7)).filter(
+                            (i) => !v.doc.hidden.includes(key(i)),
+                          ).length
+                        }
                       </small>
                     </span>
                   </button>
@@ -551,15 +578,22 @@ export default function App() {
           </>
         )
       )}
-      {modal && (
+      {sheets.map((modal, index) => (
         <Sheet
-          key={modal.title}
-          title={modal.title}
-          close={modal.dismiss ?? close}
+          key={modal.id}
+          active={index === sheets.length - 1}
+          title={
+            typeof modal.title === 'string'
+              ? modal.title
+              : c
+                ? modal.title(c)
+                : ''
+          }
+          close={modal.dismiss ?? closeSheet}
         >
           {typeof modal.node === 'function' ? c && modal.node(c) : modal.node}
         </Sheet>
-      )}
+      ))}
       {note && (
         <aside role="status" className="toast">
           {note}

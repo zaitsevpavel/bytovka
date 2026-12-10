@@ -160,7 +160,7 @@ test('Two devices recover the same profile, select a store, export and restore s
     const original = await enter(first, 'Участник', code)
     await asButton(first.getByRole('navigation'), 'Покупки').click()
     await asButton(first, 'Запасы').click()
-    await asButton(first, 'Добавить').click()
+    await asButton(first, 'Добавить в запасы').click()
     await first.getByLabel('Добавить в запасы').fill('Чеснок 2 шт')
     await asButton(first.getByRole('dialog'), 'Добавить').click()
     await asButton(first, 'Закончилось').click()
@@ -275,6 +275,179 @@ test('Completed tasks require confirmation to reopen and only pending tasks can 
     await asButton(page, 'Удалить дело').click()
     await asButton(page, 'Да').click()
     await page.getByText('На этот период дел пока нет.').waitFor()
+  } finally {
+    await browser.close()
+    await db.close()
+  }
+})
+
+test('auto and manual picks, cart review, actual delivery weights and multi-photo stock review', async () => {
+  const db = await localHome(),
+    browser = await chromium.launch({
+      channel: 'chrome',
+      ...(process.env.CHROME_PATH && {
+        executablePath: process.env.CHROME_PATH,
+      }),
+    })
+  try {
+    const code = randomUUID()
+    await db.query(
+      "insert into bytovka.invites(token_hash,expires_at) values(extensions.digest($1,'sha256'),now()+interval '1 day')",
+      [code],
+    )
+    const page = await device(browser, db, randomUUID())
+    await enter(page, 'Покупатель', code)
+    const b = (name) => asButton(page, name)
+    const offers = ['Сахар', 'Гречка'].flatMap((name, i) =>
+      [1, 2].map((n) => ({
+        id: String(i * 10 + n),
+        name: name + ' Марка ' + n + ', 500 г',
+        package: '500г',
+        price: n === 1 ? 9500 : 11500,
+        stock: 15,
+        weighted: false,
+        rating: 4.9,
+        ratingCount: 200,
+        brand: 'Марка ' + n,
+        url: 'https://lenta.com/product/' + (i * 10 + n) + '/',
+        image: 'https://cdn.api.lenta.com/item.png',
+      })),
+    )
+    let cartItems, imageCount
+    await page.route('**/functions/v1/household-catalog', async (route) => {
+      const data = route.request().postDataJSON()
+      if (data.action === 'nearest')
+        return route.fulfill({ json: { stores: [displayStore] } })
+      if (data.action === 'products')
+        return route.fulfill({
+          json: {
+            items: offers.filter((o) => o.name.startsWith(data.q)).reverse(),
+          },
+        })
+      if (data.action === 'product')
+        return route.fulfill({
+          json: { item: offers.find((o) => o.id === data.id) },
+        })
+      if (data.action === 'cart') {
+        cartItems = data.items
+        return route.fulfill({ json: { url: 'https://lenta.com/cart/test/' } })
+      }
+      throw Error(data.action)
+    })
+    await page.route(
+      '**/functions/v1/household-food-assistant',
+      async (route) => {
+        const data = route.request().postDataJSON()
+        if (data.action === 'status')
+          return route.fulfill({ json: { enabled: true } })
+        imageCount = data.images.length
+        assert.ok(
+          data.images.every((x) => x.startsWith('data:image/jpeg;base64,')),
+        )
+        return route.fulfill({ json: { names: ['Яблоко', 'Лук'] } })
+      },
+    )
+    await settings(page)
+    assert.equal(
+      await page.locator('.access-guide').evaluate((x) => x.open),
+      false,
+    )
+    await page.getByLabel(/После готовки добавлять/).check()
+    await b('Закрыть').click()
+    await settings(page)
+    assert.equal(
+      await page.getByLabel(/После готовки добавлять/).isChecked(),
+      true,
+    )
+    await b('Закрыть').click()
+    await asButton(page.getByRole('navigation'), 'Покупки').click()
+    await b('Добавить').click()
+    await page.getByLabel('Добавить в покупки').fill('Сахар 1 кг\nГречка 1 кг')
+    await asButton(page.getByRole('dialog'), 'Добавить').click()
+    await b('Подобрать всё').click()
+    await page.getByLabel('Город', { exact: true }).fill('Москва')
+    await page.getByLabel('Улица или адрес').fill('Уральская')
+    await b('Найти по адресу').click()
+    await page.getByRole('button', { name: /Супер Лента.*Уральская/ }).click()
+    const sugar = page.locator('.bulk-row').filter({ hasText: 'Сахар' })
+    await sugar.getByText('Сахар Марка 1, 500 г').waitFor()
+    await asButton(sugar, 'Изменить выбор').click()
+    const cards = page.locator('.offer-card:not(.bulk-row)')
+    assert.match(await cards.first().innerText(), /Сахар Марка 1/)
+    const other = cards.nth(1)
+    await other.locator('.offer-title').click()
+    await other.getByText('Производитель', { exact: true }).waitFor()
+    assert.equal(
+      await other.getByRole('link').getAttribute('href'),
+      'https://lenta.com/product/2/',
+    )
+    await other.locator('.offer-title').click()
+    await other.getByRole('link').waitFor({ state: 'hidden' })
+    await asButton(other, 'Выбрать товар').click()
+    await b('Запомнить выбор').click()
+    await sugar.getByText('Выбрано вручную').waitFor()
+    await b('Сбросить автоподбор').click()
+    await page.getByText(/Сахар Марка 2, 500 г/).waitFor()
+    assert.equal(await page.getByText(/Гречка Марка/).count(), 0)
+    await b('Подобрать всё').click()
+    await b('Утвердить подбор').click()
+    const link = page.getByRole('link', { name: 'Открыть корзину в Ленте' })
+    await link.waitFor()
+    assert.deepEqual(cartItems, [
+      { id: '2', quantity: 2 },
+      { id: '11', quantity: 2 },
+    ])
+    await b('Сбросить автоподбор').click()
+    await link.waitFor({ state: 'hidden' })
+    await page.getByText(/Сахар Марка 2, 500 г/).waitFor()
+    assert.equal(await page.getByText(/Гречка Марка/).count(), 0)
+    await b('Подобрать всё').click()
+    await b('Утвердить подбор').click()
+    await link.click()
+    await b('Я оформил(а) заказ').click()
+    await b('Запасы').click()
+    const delivery = (name) =>
+      page.locator('.delivery-row').filter({ hasText: name })
+    await delivery('Сахар').getByLabel('Единица').selectOption('г')
+    await delivery('Сахар').getByLabel('Сколько привезли').fill('500')
+    await asButton(delivery('Сахар'), 'Принять в запасы').click()
+    await delivery('Гречка').getByLabel('Сколько привезли').fill('3')
+    await asButton(delivery('Гречка'), 'Принять в запасы').click()
+    await page.getByRole('button', { name: /Сахар 500 г/ }).waitFor()
+    await page.getByRole('button', { name: /Гречка 3\s?000 г/ }).waitFor()
+    assert.equal(await page.locator('.delivery-row').count(), 0)
+    const positions = await page
+      .locator('.stock-name strong')
+      .evaluateAll((nodes) =>
+        nodes.map((el) => el.getBoundingClientRect().left),
+      )
+    assert.ok(Math.abs(positions[0] - positions[1]) < 1)
+    await b('Список').click()
+    await b('Купили или заказали: Сахар').click()
+    await b('Запасы').click()
+    await asButton(delivery('Сахар'), 'Не привезли').click()
+    await page.getByRole('button', { name: /Сахар 500 г/ }).waitFor()
+    await b('Распознать по фото').click()
+    const input = page.locator('input[type=file]')
+    const png = await page.evaluate(
+      () => document.createElement('canvas').toDataURL().split(',')[1],
+    )
+    const file = (name) => ({
+      name,
+      mimeType: 'image/png',
+      buffer: Buffer.from(png, 'base64'),
+    })
+    await input.setInputFiles([file('полка1.png'), file('полка2.png')])
+    await input.setInputFiles([file('полка3.png')])
+    await b('Убрать фото полка2.png').click()
+    await b('Отправить фото и разобрать').click()
+    const apple = page.getByRole('checkbox', { name: 'Яблоко' })
+    await apple.check()
+    await page.getByLabel('Название продукта').fill('Яблоки')
+    await page.getByLabel('Остаток', { exact: true }).fill('4')
+    await asButton(page.getByRole('dialog'), 'Добавить в запасы').click()
+    await page.getByRole('button', { name: /Яблоки 4 шт/ }).waitFor()
+    assert.equal(imageCount, 2)
   } finally {
     await browser.close()
     await db.close()

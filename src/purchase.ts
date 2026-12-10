@@ -8,7 +8,8 @@ import {
 
 export type PackageSize = { qty: number; unit: string }
 type Reservation = { id: string; qty: number }
-type DeliveryItem = Ingredient & {
+export type DeliveryItem = Ingredient & {
+  productId?: string
   received: number
   manual: number
   planned?: number
@@ -21,6 +22,18 @@ export type Offer = {
   id: string
   name: string
   price: number | null
+  image?: string
+  url?: string
+  regularPrice?: number | null
+  discount?: number
+  rating?: number
+  ratingCount?: number
+  brand?: string
+  ean?: string
+  category?: string
+  description?: string
+  composition?: string
+  nutrition?: string
   package?: string | number | null
   weighted?: boolean
   available?: boolean | null
@@ -96,7 +109,12 @@ export function purchaseRows(home: Home, planned: Ingredient[]) {
 export function allocateProducts(home: Home, rows: Ingredient[]) {
   const lines = rows.flatMap((item) => {
     const product = home.products?.[key(item)]
-    if (!product || product.store !== home.store) return []
+    if (
+      !product ||
+      product.source === 'ordered' ||
+      product.store !== home.store
+    )
+      return []
     return [
       {
         item,
@@ -141,6 +159,7 @@ export function makeDelivery(
   home: Home,
   signature: string,
   rows: Ingredient[],
+  includeUnmapped = false,
 ) {
   if (home.deliveries?.some((d) => d.id === signature)) return
   const reserved = new Map<string, number>()
@@ -149,8 +168,15 @@ export function makeDelivery(
       if (!row.closed)
         for (const e of row.extras ?? [])
           reserved.set(e.id, (reserved.get(e.id) ?? 0) + e.qty)
-  const items = allocateProducts(home, rows).map(
-    ({ item, product, receivedQty }) => {
+  const allocations = new Map(
+    allocateProducts(home, rows).map((line) => [key(line.item), line]),
+  )
+  const items = rows
+    .filter((item) => includeUnmapped || allocations.has(key(item)))
+    .map((item) => {
+      const allocation = allocations.get(key(item))
+      const receivedQty = allocation?.receivedQty ?? item.qty
+      const product = allocation?.product
       let left = Math.min(item.qty, receivedQty)
       const extras: Reservation[] = []
       for (const x of home.extra.filter(
@@ -167,16 +193,19 @@ export function makeDelivery(
       }
       return {
         ...item,
-        estimated: product.weighted || !product.packSize,
+        productId: product?.id,
+        estimated: product?.weighted || !product?.packSize,
         qty: receivedQty,
         received: 0,
         planned: left,
         manual: extras.reduce((s, e) => s + e.qty, 0),
         extras,
       }
-    },
-  )
-  if (items.length) (home.deliveries ??= []).push({ id: signature, items })
+    })
+  if (items.length) {
+    ;(home.deliveries ??= []).push({ id: signature, items })
+    for (const { product } of allocations.values()) product.source = 'ordered'
+  }
 }
 export function receive(
   home: Home,
@@ -189,22 +218,16 @@ export function receive(
     ?.find((d) => d.id === deliveryId)
     ?.items.find((i) => key(i) === itemKey)
   if (row && expected !== undefined && row.received !== expected) return
-  if (
-    !row ||
-    row.closed ||
-    !Number.isFinite(amount) ||
-    amount <= 0 ||
-    (!row.estimated && amount > row.qty - row.received + epsilon)
-  )
-    throw Error('Укажите количество в пределах ожидаемой доставки.')
+  if (!row || row.closed || !Number.isFinite(amount) || amount <= 0)
+    throw Error('Укажите фактически полученное количество.')
   // First fulfill planned ingredients. Manual extras are checked only as their own share arrives.
   const planLeft =
     row.planned ?? Math.max(0, row.qty - row.received - row.manual)
   row.planned = Math.max(0, planLeft - amount)
   let manual = Math.max(0, Math.min(row.manual, amount - planLeft))
   row.manual -= manual
-  if (row.estimated) row.qty = Math.max(row.qty, row.received + amount)
-  row.received = Math.min(row.qty, row.received + amount)
+  row.received += amount
+  row.closed = true
   addStock(home, { name: row.name, unit: row.unit, qty: amount })
   if (!manual) return
   const reservations =
