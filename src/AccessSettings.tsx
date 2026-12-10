@@ -51,7 +51,7 @@ export function AccessSettings() {
   return (
     <fieldset className="stack" disabled={busy}>
       <legend>Доступ к дому</legend>
-      <details className="access-guide" open>
+      <details className="access-guide">
         <summary>Как сохранить доступ к дому</summary>
         <p>
           Меню, дела и запасы хранятся на сервере и обновляются для всех

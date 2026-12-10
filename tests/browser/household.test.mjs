@@ -128,6 +128,13 @@ for (const [width, height] of [
     try {
       await page.goto('https://home.invalid')
       const nav = page.getByRole('navigation')
+      await nav.waitFor()
+      assert.deepEqual(await nav.getByRole('button').allTextContents(), [
+        'Сегодня',
+        'Еда',
+        'Покупки',
+        'Дела',
+      ])
       const openRecipes = async () => {
         await nav.getByRole('button', { name: 'Еда' }).click()
         await page.getByRole('button', { name: 'Рецепты', exact: true }).click()
@@ -158,6 +165,10 @@ for (const [width, height] of [
           true,
         )
       await fits()
+      for (const arrow of await page.locator('.week button').all()) {
+        const box = await arrow.boundingBox()
+        assert.ok(box && box.width === box.height && box.width >= 44)
+      }
       const meals = page.locator('.meal-row')
       assert.equal(
         await page.getByRole('heading', { name: /8 дек/ }).count(),
@@ -170,6 +181,10 @@ for (const [width, height] of [
       const editComposition = page.getByRole('button', {
         name: 'Изменить состав на этот день',
       })
+      const closeBox = await page
+        .getByRole('button', { name: 'Закрыть', exact: true })
+        .boundingBox()
+      assert.equal(closeBox.width, closeBox.height)
       await editComposition.click()
       await page.getByRole('checkbox').first().uncheck()
       await page.getByRole('button', { name: 'Закрыть', exact: true }).click()
@@ -189,12 +204,23 @@ for (const [width, height] of [
       )
       await alternatives.first().check()
       await page
+        .getByRole('button', {
+          name: 'Изменить дату, порции или способ приготовления',
+        })
+        .click()
+      await page.keyboard.press('Escape')
+      assert.equal(await alternatives.first().isChecked(), true)
+      await page.getByRole('button', { name: 'Закрыть', exact: true }).click()
+      await editComposition.waitFor()
+      await page.getByRole('button', { name: 'Заменить', exact: true }).click()
+      await alternatives.first().check()
+      await page
         .locator('.recipe-preview')
         .getByText(/Гречка, Грибы/)
         .waitFor()
       await page.getByText('10 декабря · Обед', { exact: true }).waitFor()
       await page.getByRole('button', { name: 'Сохранить замену' }).click()
-      await meals.filter({ hasText: 'Готовка не подтверждена' }).click()
+      await page.getByRole('dialog', { name: 'Гречка с грибами' }).waitFor()
       await page
         .getByRole('button', { name: 'Приготовили', exact: true })
         .click()
@@ -348,10 +374,12 @@ test('iPhone WebKit keeps date, meal and replacement controls within the viewpor
     await page.getByRole('radio').first().check()
     assert.ok(
       await page
-        .locator('.sheetbody')
+        .locator('dialog[open] .sheetbody')
         .evaluate((el) => el.scrollWidth <= el.clientWidth),
     )
     await page.getByRole('button', { name: 'Сохранить замену' }).click()
+    await page.getByRole('button', { name: 'Заменить', exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Закрыть', exact: true }).click()
     await page.getByRole('dialog').waitFor({ state: 'hidden' })
   } finally {
     await safari.close()

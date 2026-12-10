@@ -1091,3 +1091,87 @@ fieldset .draftcheck {
 .sheetbody > .stack > .primary {
   margin-block-start: 0.25rem;
 }
+
+.icon,
+.week button {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  padding: 0;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  line-height: 1;
+}
+.stock-row .stock-name {
+  justify-content: flex-start;
+  text-align: start;
+}
+.stock-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block: 1rem;
+}
+.offer-card {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  margin-block: 0.75rem;
+  overflow: hidden;
+}
+.offer-card.chosen {
+  border-color: var(--green);
+}
+.offer-title {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.8rem;
+  text-align: start;
+  border: 0;
+  background: transparent;
+}
+.offer-title > span:first-of-type {
+  flex: 1;
+  min-width: 0;
+}
+.offer-title small,
+.offer-title strong {
+  display: block;
+}
+.offer-title img {
+  width: 3.5rem;
+  height: 3.5rem;
+  object-fit: contain;
+}
+.offer-details,
+.offer-foot {
+  padding: 0.3rem 0.8rem 0.75rem;
+}
+.offer-details dt {
+  font-weight: 600;
+}
+.offer-details dd {
+  margin: 0 0 0.45rem;
+}
+.offer-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.bulk-row {
+  padding: 0.8rem;
+  display: grid;
+  gap: 0.35rem;
+}
+.bulk-row button {
+  justify-self: start;
+}
+.delivery-row + .delivery-row {
+  border-top: 1px solid var(--line);
+  padding-top: 1rem;
+}

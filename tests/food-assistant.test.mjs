@@ -88,3 +88,40 @@ test('enabled assistant uses bounded structured response only after household qu
   assert.deepEqual(await (await invoke(photo)).json(), { names: ['Лук'] })
   assert.equal(calls, 1)
 })
+
+test('several photos share one quota charge and invalid or excessive batches are rejected before charging', async (t) => {
+  environment.set('BYTOVKA_AI_ENABLED', 'true')
+  t.after(() => environment.delete('BYTOVKA_AI_ENABLED'))
+  const image = 'data:image/jpeg;base64,/9j/AAAA'
+  let charges = 0
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const data = JSON.parse(init.body)
+    if (url.endsWith('food_allowance')) {
+      if (data.consume) charges++
+      return Response.json(true)
+    }
+    assert.deepEqual(
+      data.input[0].content.map((x) => x.image_url),
+      [image, image],
+    )
+    return Response.json({
+      status: 'completed',
+      output: [
+        {
+          type: 'message',
+          content: [
+            { type: 'output_text', text: '{"names":["Лук","Лук","Рис"]}' },
+          ],
+        },
+      ],
+    })
+  })
+  for (const images of [[], [image, 'bad'], Array(7).fill(image)])
+    assert.equal((await invoke({ action: 'photo', images })).status, 400)
+  assert.equal(charges, 0)
+  assert.deepEqual(
+    await (await invoke({ action: 'photo', images: [image, image] })).json(),
+    { names: ['Лук', 'Рис'] },
+  )
+  assert.equal(charges, 1)
+})

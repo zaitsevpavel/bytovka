@@ -58,6 +58,36 @@ function safeUrl(raw: unknown, root: string) {
   } catch {}
   return ''
 }
+const minor = (value: unknown) =>
+  typeof value === 'number' && Number.isFinite(value)
+    ? Math.round(value * 100)
+    : null
+function productInfo(item: any) {
+  return {
+    id: String(item.id),
+    name: item.name,
+    package: item.package || '',
+    price: minor(item.price),
+    regularPrice: minor(item.priceRegular),
+    discount: item.discountPercent,
+    weighted: !!item.isWeight,
+    available: typeof item.stock === 'number' ? item.stock > 0 : null,
+    stock: item.stock ?? null,
+    step: item.saleLimit?.step,
+    min: item.saleLimit?.min,
+    max: item.saleLimit?.max,
+    url: safeUrl(item.url, 'lenta.com'),
+    image: safeUrl(item.image, 'lenta.com'),
+    rating: item.rating,
+    ratingCount: item.ratingCount,
+    brand: item.brand,
+    description: item.description,
+    composition: item.composition,
+    nutrition: item.nutrition,
+    category: item.category,
+    ean: item.ean,
+  }
+}
 async function countFailure(source: 'lenta' | 'vkusvill') {
   const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
   if (!key) return
@@ -163,18 +193,45 @@ Deno.serve(async (req) => {
         channel: 'lo',
         retailBrand: 'lo',
         query: q,
-        limit: '8',
+        limit: '30',
         offset: '0',
       }).toString()
-      const r = await json(url.href)
+      const [catalog, search] = await Promise.all([
+        json(url.href),
+        tool('https://mcp.lenta.com/mcp', 'storefront_products_search', {
+          storeId: Number(store),
+          query: q,
+          page: 1,
+          channel: 'lo',
+        })
+          .then(
+            (result) => JSON.parse(result.content[0].text)?.data?.items ?? [],
+          )
+          .catch(() => []),
+      ])
+      const details = new Map<string, any>(
+        search.map((item: any) => [String(item.id), item]),
+      )
       return reply({
-        items: (r.items || []).map((x: any) => ({
-          id: String(x.id),
-          name: x.name,
-          price: x.prices?.price ?? null,
-          weight: x.weight?.net ?? null,
-          package: x.weight?.package ?? null,
-          weighted: !!x.isWeight,
+        items: (catalog.items ?? []).map((item: any) => ({
+          ...productInfo(
+            details.get(String(item.id)) ?? {
+              ...item,
+              url:
+                item.slug &&
+                'https://lenta.com/product/' + item.slug + '-' + item.id + '/',
+              image: item.images?.[0]?.pathMedium,
+            },
+          ),
+          id: String(item.id),
+          name: item.name,
+          weighted: !!item.isWeight,
+          package: item.weight?.package,
+          price: item.prices?.price ?? null,
+          regularPrice: item.prices?.priceRegular ?? null,
+          discount: item.prices?.discountPercentage,
+          stock: item.count,
+          available: typeof item.count === 'number' ? item.count > 0 : null,
         })),
       })
     }
@@ -193,22 +250,7 @@ Deno.serve(async (req) => {
       if (b.action === 'product') {
         if (!item || String(item.id) !== String(b.id))
           return reply({ item: null })
-        return reply({
-          item: {
-            id: String(item.id),
-            name: item.name,
-            package: item.package || '',
-            price: Number.isFinite(item.price)
-              ? Math.round(item.price * 100)
-              : null,
-            weighted: !!item.isWeight,
-            available: typeof item.stock === 'number' ? item.stock > 0 : null,
-            stock: typeof item.stock === 'number' ? item.stock : null,
-            step: limit?.step ?? 1,
-            min: limit?.min ?? 1,
-            max: limit?.max ?? 1000,
-          },
-        })
+        return reply({ item: productInfo(item) })
       }
       if (!limit || !Number.isInteger(limit.step) || limit.step < 1)
         return reply(

@@ -101,9 +101,9 @@ export function StockPanel({ c }: { c: Controls }) {
       <Panel>
         {stock.length ? (
           stock.map((item) => (
-            <article className="row" key={key(item)}>
+            <article className="row stock-row" key={key(item)}>
               <button
-                className="text flex"
+                className="text flex stock-name"
                 onClick={() =>
                   c.show(
                     'Редактировать запас',

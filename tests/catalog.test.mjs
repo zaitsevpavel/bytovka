@@ -117,3 +117,51 @@ test('Import carries recipe photos and descriptions, including recipes without a
   assert.equal(items[0].image, 'https://vkusvill.ru/upload/image.webp')
   assert.equal(items[1].image, '')
 })
+
+test('Lenta search and detail expose comparable kopeck prices, verified weight flags and optional attributes', async (t) => {
+  const item = {
+    id: 123,
+    name: 'Сахар весовой',
+    price: 54.99,
+    priceRegular: 69.99,
+    stock: 10,
+    isWeight: true,
+    brand: 'Марка',
+    rating: 4.8,
+    ratingCount: 501,
+    image: 'https://cdn.api.lenta.com/photo/123.jpg',
+    url: 'https://lenta.com/product/123/',
+    nutrition: '100 ккал',
+  }
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    if (url.endsWith('/bytovka_read')) return Response.json({ home: 'test' })
+    if (url.startsWith('https://integration.api.lenta.com'))
+      return Response.json({
+        items: [
+          { ...item, count: 10, prices: { price: 5499, priceRegular: 6999 } },
+        ],
+      })
+    const search =
+      JSON.parse(opts.body).params.name === 'storefront_products_search'
+    const data = search
+      ? { items: [{ ...item, isWeight: undefined }] }
+      : { item }
+    return Response.json({
+      result: { content: [{ text: JSON.stringify({ data }) }] },
+    })
+  })
+  const { items } = await (
+    await invoke({ action: 'products', store: '1', q: 'сахар' })
+  ).json()
+  const details = (
+    await (await invoke({ action: 'product', store: '1', id: '123' })).json()
+  ).item
+  for (const row of [items[0], details]) {
+    assert.equal(row.price, 5499)
+    assert.equal(row.regularPrice, 6999)
+    assert.equal(row.weighted, true)
+    assert.equal(row.image, item.image)
+    assert.equal(row.ratingCount, 501)
+  }
+  assert.equal(details.nutrition, '100 ккал')
+})

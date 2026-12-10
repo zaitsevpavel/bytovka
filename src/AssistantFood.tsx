@@ -42,16 +42,19 @@ async function photoData(file: File) {
 export function AssistantFood({
   c,
   edit,
+  initialMode = 'dish',
 }: {
   c: Controls
-  edit: (recipe: Recipe) => void
+  edit?: (recipe: Recipe) => void
+  initialMode?: 'dish' | 'photo'
 }) {
   const [enabled, setEnabled] = useState<boolean | null>(null)
   const [error, fail] = useState('')
   const [busy, setBusy] = useState(false)
   const [names, setNames] = useState<string[] | null>(null)
   const [dish, setDish] = useState<Recipe | null>(null)
-  const [mode, select] = useState('dish')
+  const [mode, select] = useState(initialMode as string)
+  const [photos, setPhotos] = useState<File[]>([])
   const [selected, setSelected] = useState<string[]>([])
   const { profile } = usePersonal(c)
   useEffect(() => {
@@ -83,21 +86,23 @@ export function AssistantFood({
         {[
           ['dish', 'Придумать блюдо'],
           ['photo', 'Продукты на фото'],
-        ].map(([value, name]) => (
-          <button
-            key={value}
-            aria-pressed={mode === value}
-            disabled={busy}
-            onClick={() => {
-              select(value)
-              fail('')
-              setDish(null)
-              setNames(null)
-            }}
-          >
-            {name}
-          </button>
-        ))}
+        ]
+          .filter(([value]) => value === 'photo' || edit)
+          .map(([value, name]) => (
+            <button
+              key={value}
+              aria-pressed={mode === value}
+              disabled={busy}
+              onClick={() => {
+                select(value)
+                fail('')
+                setDish(null)
+                setNames(null)
+              }}
+            >
+              {name}
+            </button>
+          ))}
       </div>
       <form
         key={mode}
@@ -122,10 +127,10 @@ export function AssistantFood({
                 ),
               )
             } else {
-              const file = form.get('photo')
-              if (!(file instanceof File) || !file.size)
-                throw Error('Выберите фото.')
-              const r = await request('photo', { image: await photoData(file) })
+              if (!photos.length) throw Error('Выберите фото.')
+              const images: string[] = []
+              for (const file of photos) images.push(await photoData(file))
+              const r = await request('photo', { images })
               setNames(r.names)
             }
           } catch (ex) {
@@ -151,18 +156,63 @@ export function AssistantFood({
             />
           </label>
         ) : (
-          <label>
-            Фото продуктов
-            <input type="file" name="photo" accept="image/*" required />
-          </label>
+          <>
+            <p>
+              Снимайте так, чтобы каждый продукт был хорошо виден. Если
+              продуктов много, сделайте несколько снимков — например, по одному
+              на каждую полку. Так помощник точнее распознает продукты.
+            </p>
+            <label>
+              {photos.length
+                ? 'Добавить ещё фото'
+                : 'Выбрать фотографии (до 6)'}
+              <input
+                type="file"
+                multiple
+                accept="image/*"
+                disabled={busy}
+                onChange={(e) => {
+                  const files = Array.from(e.currentTarget.files ?? [])
+                  e.currentTarget.value = ''
+                  if (!files.length) return
+                  if (photos.length + files.length > 6)
+                    return fail('За один раз можно распознать до 6 фотографий.')
+                  if (files.some((f) => f.size > 20_000_000))
+                    return fail('Каждый снимок должен быть не больше 20 МБ.')
+                  setPhotos([...photos, ...files])
+                  setNames(null)
+                  fail('')
+                }}
+              />
+            </label>
+            {photos.map((file, index) => (
+              <div key={index} className="row">
+                <span className="flex">{file.name}</span>
+                <button
+                  type="button"
+                  className="text"
+                  disabled={busy}
+                  aria-label={'Убрать фото ' + file.name}
+                  onClick={() => {
+                    setPhotos(photos.filter((_, n) => n !== index))
+                    setNames(null)
+                  }}
+                >
+                  Убрать
+                </button>
+              </div>
+            ))}
+          </>
         )}
         <p className="byline">
-          {mode === 'dish' ? 'Текст запроса' : 'Уменьшенный снимок'} будет
-          отправлен в OpenAI. Бытовка сохранит только то, что вы подтвердите.
+          {mode === 'dish'
+            ? 'Текст запроса будет отправлен'
+            : 'Уменьшенные снимки будут отправлены'}{' '}
+          в OpenAI. Бытовка сохранит только то, что вы подтвердите.
         </p>
         <button
           className="primary"
-          disabled={busy || (mode === 'dish' && !profile)}
+          disabled={busy || (mode === 'dish' ? !profile : !photos.length)}
         >
           {busy
             ? 'Обрабатываем…'
@@ -181,7 +231,7 @@ export function AssistantFood({
               .join(', ')}
           </p>
           <p>{dish.steps}</p>
-          <button onClick={() => edit(dish)}>
+          <button onClick={() => edit?.(dish)}>
             Проверить и сохранить рецепт
           </button>
         </section>
@@ -193,14 +243,19 @@ export function AssistantFood({
             e.preventDefault()
             const f = new FormData(e.currentTarget)
             const rows: Ingredient[] = []
-            for (const [i, name] of names.entries()) {
-              if (!selected.includes(name)) continue
+            for (const [i, detected] of names.entries()) {
+              if (!selected.includes(detected)) continue
+              const name = String(f.get('name-' + i) || '').trim()
+              if (!name) return fail('Введите название продукта.')
               const qty = Number(f.get('qty-' + i))
               if (!Number.isFinite(qty) || qty <= 0) {
                 fail('Укажите фактическое количество для выбранных продуктов.')
                 return
               }
-              rows.push({ name, qty, unit: String(f.get('unit-' + i)) })
+              const item = { name, qty, unit: String(f.get('unit-' + i)) }
+              if (rows.some((row) => key(row) === key(item)))
+                return fail('Объедините одинаковые продукты в одну строку.')
+              rows.push(item)
             }
             if (!rows.length) return
             if (
@@ -241,32 +296,43 @@ export function AssistantFood({
                 {name}
               </label>
               {selected.includes(name) && (
-                <FieldGrid>
+                <>
                   <label>
-                    Остаток
+                    Название продукта
                     <input
-                      type="number"
-                      step="any"
-                      min="0.001"
-                      max="100000"
+                      name={'name-' + i}
+                      defaultValue={name}
                       required
-                      name={'qty-' + i}
+                      maxLength={100}
                     />
                   </label>
-                  <label>
-                    Единица
-                    <select name={'unit-' + i}>
-                      {['шт', 'г', 'мл'].map((u) => (
-                        <option key={u}>{u}</option>
-                      ))}
-                    </select>
-                  </label>
-                </FieldGrid>
+                  <FieldGrid>
+                    <label>
+                      Остаток
+                      <input
+                        type="number"
+                        step="any"
+                        min="0.001"
+                        max="100000"
+                        required
+                        name={'qty-' + i}
+                      />
+                    </label>
+                    <label>
+                      Единица
+                      <select name={'unit-' + i}>
+                        {['шт', 'г', 'мл'].map((u) => (
+                          <option key={u}>{u}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </FieldGrid>
+                </>
               )}
             </div>
           ))}
           <button className="primary" disabled={!selected.length}>
-            Подтвердить остатки
+            Добавить в запасы
           </button>
         </form>
       )}

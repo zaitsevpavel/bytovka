@@ -104,13 +104,9 @@ test('confirmed goods disappear from upcoming shopping; partial, repeated and mi
   receive(h, 'order', key(rice(1)), 500, 0)
   assert.equal(h.stock[0].qty, 500)
   assert.equal(h.extra[0].qty, 500)
-  assert.equal(remaining()[0].qty, 50)
-  receive(h, 'order', key(rice(1)), 200, 500)
-  assert.equal(h.extra[0].qty, 300)
+  assert.equal(h.deliveries[0].items[0].closed, true)
+  assert.equal(remaining()[0].qty, 550)
   assert.equal(h.extra[1].qty, 50)
-  assert.equal(remaining()[0].qty, 50)
-  h.deliveries[0].items[0].closed = true
-  assert.equal(remaining()[0].qty, 350)
 })
 test('a manual or weighted legacy SKU can be received at the actual measured quantity', () => {
   const h = kitchen([rice(1)])
@@ -132,7 +128,32 @@ test('partial delivery fulfills the actual list before any surplus from a rounde
   h.extra = [{ ...rice(900), id: 'manual', checked: false }]
   makeDelivery(h, 'order', purchaseRows(h, []))
   receive(h, 'order', key(rice(1)), 600, 0)
-  h.deliveries[0].items[0].closed = true
+  assert.equal(h.deliveries[0].items[0].closed, true)
   assert.equal(h.stock[0].qty, 600)
   assert.equal(purchaseRows(h, [])[0].qty, 300)
+})
+
+test('receiving an unmapped order below or above the requested weight closes that ingredient once', () => {
+  const h = kitchen([]),
+    sugar = rice(1000, 'Сахар'),
+    grain = rice(1000, 'Гречка')
+  h.extra = [sugar, grain].map((x, i) => ({
+    ...x,
+    id: String(i),
+    checked: false,
+  }))
+  makeDelivery(h, 'manual', purchaseRows(h, []), true)
+  assert.deepEqual(purchaseRows(h, []), [])
+  receive(h, 'manual', key(sugar), 500, 0)
+  receive(h, 'manual', key(grain), 3000, 0)
+  receive(h, 'manual', key(grain), 3000, 0)
+  assert.deepEqual(
+    h.stock.map((i) => i.qty),
+    [500, 3000],
+  )
+  assert.deepEqual(
+    purchaseRows(h, []).map((i) => i.qty),
+    [500],
+  )
+  assert.ok(h.deliveries[0].items.every((i) => i.closed))
 })

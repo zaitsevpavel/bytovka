@@ -6,7 +6,7 @@ import {
   offerSize,
   type Offer,
 } from './purchase'
-import { shopApi } from './catalog'
+import { searchRanked } from './catalog'
 import type { Controls } from './types'
 
 type Candidate = Offer
@@ -76,15 +76,13 @@ export function CartCommand({
           term,
         )
       let query = bareProperty ? item.name + ' ' + term : term
-      let result = await shopApi('products', { store: c.v.doc.store, q: query })
-      if (!result.items?.length) {
+      let result = await searchRanked(c.v.doc, item, c.v.doc.store, query)
+      if (!result.length) {
         query = item.name
-        result = await shopApi('products', { store: c.v.doc.store, q: query })
+        result = await searchRanked(c.v.doc, item, c.v.doc.store, query)
       }
       if (request !== epoch.current) return
-      const choices = (result.items as Candidate[])
-        .filter((x) => x.available !== false)
-        .slice(0, 5)
+      const choices = result.slice(0, 5).map((entry) => entry.offer)
       propose({ ...base, query, choices })
       report(
         choices.length
