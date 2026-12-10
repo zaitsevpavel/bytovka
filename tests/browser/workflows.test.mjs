@@ -403,6 +403,19 @@ test('auto and manual picks, cart review, actual delivery weights and multi-phot
     assert.equal(await page.getByText(/Гречка Марка/).count(), 0)
     await b('Подобрать всё').click()
     await b('Утвердить подбор').click()
+    const notification = page
+      .locator('.toast')
+      .filter({ hasText: 'Ссылка готова' })
+    await notification.waitFor()
+    assert.equal(
+      await notification.evaluate((el) => getComputedStyle(el).pointerEvents),
+      'none',
+    )
+    await page
+      .context()
+      .route('https://lenta.com/cart/test/', (route) =>
+        route.fulfill({ body: 'Тестовая корзина' }),
+      )
     await link.click()
     await b('Я оформил(а) заказ').click()
     await b('Запасы').click()
