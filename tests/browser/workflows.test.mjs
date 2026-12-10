@@ -5,6 +5,7 @@ import path from 'node:path'
 import { chromium } from 'playwright'
 import { randomUUID } from 'node:crypto'
 import { localHome } from './local-home.mjs'
+import { newSlot } from '../../src/domain.ts'
 
 const origin = 'https://home.invalid'
 const asButton = (page, name) => page.getByRole('button', { name, exact: true })
@@ -577,6 +578,152 @@ test('both assistant modes show the house quota, disable at zero, refresh at mid
     for (const name of ['Картофель', 'Лук'])
       await b(name + ' Есть · количество не указано').waitFor()
     assert.equal(calls, 3)
+  } finally {
+    await browser.close()
+    await db.close()
+  }
+})
+
+test('photo review offers local ingredients, keeps independent stock and subtracts only a confirmed total', async () => {
+  const db = await localHome()
+  const browser = await chromium.launch({
+    channel: 'chrome',
+    ...(process.env.CHROME_PATH && { executablePath: process.env.CHROME_PATH }),
+  })
+  try {
+    const code = randomUUID()
+    await db.query(
+      "insert into bytovka.invites(token_hash,expires_at) values(extensions.digest($1,'sha256'),now()+interval '1 day')",
+      [code],
+    )
+    const page = await device(
+      browser,
+      db,
+      randomUUID(),
+      Date.parse('2026-12-10T12:00:00Z'),
+    )
+    await page.setViewportSize({ width: 320, height: 700 })
+    await enter(page, 'Повар', code)
+    const potato = { name: 'Молодой картофель', unit: 'г', qty: 700 }
+    const recipe = {
+      id: 'oven',
+      title: 'Картофель в духовке',
+      servings: 1,
+      items: [potato],
+      steps: '',
+    }
+    const salad = {
+      id: 'salad',
+      title: 'Гарнир',
+      servings: 1,
+      steps: '',
+      items: [
+        { name: 'Листья салата', unit: 'г', qty: 50 },
+        { name: 'Салат из морской капусты', unit: 'г', qty: 80 },
+      ],
+    }
+    await db.query(
+      'update bytovka.homes set doc = doc || $1::jsonb, revision = revision + 1',
+      [
+        JSON.stringify({
+          recipes: [recipe, salad],
+          slots: [newSlot('2026-12-10', 'Ужин', recipe, 1, 'user')],
+          approved: ['2026-12-07'],
+        }),
+      ],
+    )
+    await page.reload()
+    let photoCalls = 0
+    await page.route('**/functions/v1/household-food-assistant', (route) => {
+      const action = route.request().postDataJSON().action
+      const quota = {
+        remaining: 100 - photoCalls,
+        limit: 100,
+        resetAt: '2026-12-11T00:00:00Z',
+      }
+      if (action === 'status')
+        return route.fulfill({ json: { enabled: true, quota } })
+      assert.equal(action, 'photo')
+      photoCalls++
+      return route.fulfill({
+        json: {
+          names: ['Картошка', 'Салат', 'Помело'],
+          quota: { ...quota, remaining: 100 - photoCalls },
+        },
+      })
+    })
+    const b = (name) => asButton(page, name)
+    await b('Покупки').click()
+    const png = await page.evaluate(
+      () => document.createElement('canvas').toDataURL().split(',')[1],
+    )
+    async function review() {
+      await b('Запасы').click()
+      await b('Распознать по фото').click()
+      await page
+        .locator('input[type=file]')
+        .setInputFiles({
+          name: 'полка.png',
+          mimeType: 'image/png',
+          buffer: Buffer.from(png, 'base64'),
+        })
+      await b('Отправить фото и разобрать').click()
+      await page.getByText('Сверить остатки', { exact: true }).waitFor()
+    }
+    const potatoes = page.getByRole('group', { name: 'Картошка', exact: true })
+    const match = potatoes.getByRole('radio', {
+      name: /Молодой картофель · г.*В меню недели.*Картофель в духовке/,
+    })
+    const separate = potatoes.getByRole('radio', {
+      name: /Оставить как отдельный продукт/,
+    })
+    const add = asButton(page.getByRole('dialog'), 'Добавить в запасы')
+    await review()
+    assert.equal(await match.isChecked(), false)
+    assert.equal(await separate.isChecked(), true)
+    const saladChoices = page
+      .getByRole('group', { name: 'Салат', exact: true })
+      .getByRole('radio')
+    assert.equal(await saladChoices.count(), 3)
+    assert.equal(await saladChoices.nth(0).isChecked(), false)
+    assert.equal(await saladChoices.nth(1).isChecked(), false)
+    assert.equal(
+      await page
+        .getByRole('group', { name: 'Помело' })
+        .getByRole('radio')
+        .count(),
+      0,
+    )
+    await potatoes.getByText('Уточнить название или количество').click()
+    await potatoes.getByLabel('Остаток', { exact: true }).fill('500')
+    await potatoes.getByLabel('Единица').selectOption('г')
+    await add.click()
+    await b('Картошка 500 г').waitFor()
+    await b('Салат Есть · количество не указано').waitFor()
+    await b('Помело Есть · количество не указано').waitFor()
+    await b('Список').click()
+    await page.getByText('700 г · для меню', { exact: true }).waitFor()
+    await review()
+    await match.check()
+    const amount = potatoes.getByLabel('Остаток', { exact: true })
+    assert.equal(await amount.inputValue(), '')
+    await amount.fill('3')
+    await separate.check()
+    await match.check()
+    assert.equal(await amount.inputValue(), '')
+    await amount.fill('500')
+    await saladChoices.nth(0).check()
+    const horizontalOverflow = await potatoes.evaluate(
+      (el) => el.scrollWidth - el.clientWidth,
+    )
+    assert.ok(horizontalOverflow <= 1)
+    await add.click()
+    await b('Молодой картофель 500 г').waitFor()
+    await b('Листья салата Есть · количество не указано (г)').waitFor()
+    await b('Картошка 500 г').waitFor()
+    await b('Список').click()
+    await page.getByText('200 г · для меню', { exact: true }).waitFor()
+    assert.equal(photoCalls, 2)
   } finally {
     await browser.close()
     await db.close()

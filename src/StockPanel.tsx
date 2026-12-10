@@ -46,7 +46,7 @@ function StockEditor({ c, item }: { c: Controls; item: StockItem }) {
             addStock(
               home,
               qty === null
-                ? { name, unit: '', qty: null }
+                ? { name, unit, qty: null }
                 : { name, unit, qty },
             )
           })

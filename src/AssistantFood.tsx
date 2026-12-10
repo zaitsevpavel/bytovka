@@ -1,7 +1,7 @@
-import { FieldGrid } from './ui'
+import { PhotoStockReview } from './PhotoStockReview'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { db } from './backend'
-import { id, key, confirmStock, type StockItem, type Recipe } from './domain'
+import { id, type Recipe } from './domain'
 import { adaptDairy } from './diet'
 import { usePersonal } from './PersonalSettings'
 import type { Controls } from './types'
@@ -63,7 +63,6 @@ export function AssistantFood({
   const [dish, setDish] = useState<Recipe | null>(null)
   const [mode, select] = useState(initialMode as string)
   const [photos, setPhotos] = useState<File[]>([])
-  const [selected, setSelected] = useState<string[]>([])
   const { profile } = usePersonal(c)
   const [quota, setQuota] = useState<Quota | null>(null)
   const [quotaError, setQuotaError] = useState('')
@@ -167,7 +166,6 @@ export function AssistantFood({
           fail('')
           setNames(null)
           setDish(null)
-          setSelected([])
           try {
             const send = async (
               action: string,
@@ -197,7 +195,6 @@ export function AssistantFood({
               for (const file of photos) images.push(await photoData(file))
               const r = await send('photo', { images })
               setNames(r.names)
-              setSelected(r.names)
             }
           } catch (ex) {
             fail(
@@ -317,105 +314,7 @@ export function AssistantFood({
         </section>
       )}
       {names?.length === 0 && <p>Подходящие продукты на фото не найдены.</p>}
-      {!!names?.length && (
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault()
-            const f = new FormData(e.currentTarget)
-            const rows: StockItem[] = []
-            for (const [i, detected] of names.entries()) {
-              if (!selected.includes(detected)) continue
-              const name = String(f.get('name-' + i) || '').trim()
-              if (!name) return fail('Введите название продукта.')
-              const raw = String(f.get('qty-' + i) || '').trim()
-              const qty = raw ? Number(raw) : null
-              if (qty !== null && (!Number.isFinite(qty) || qty <= 0))
-                return fail('Количество должно быть больше нуля.')
-              const item: StockItem =
-                qty === null
-                  ? { name, unit: '', qty: null }
-                  : { name, qty, unit: String(f.get('unit-' + i)) }
-              if (rows.some((row) => key(row) === key(item)))
-                return fail('Объедините одинаковые продукты в одну строку.')
-              rows.push(item)
-            }
-            if (!rows.length) return
-            if (
-              await c.save((h) => {
-                for (const item of rows) confirmStock(h, item)
-                h.cartTransferred = ''
-                h.cartConfirmed = ''
-              })
-            ) {
-              c.close()
-              c.notify('Остатки обновлены.')
-            }
-          }}
-        >
-          <h3>Сверить остатки</h3>
-          <p>
-            Подтвердите продукты, которые у вас есть. Количество можно оставить
-            пустым. Если укажете общий остаток, он заменит прежнее значение в
-            тех же единицах.
-          </p>
-          {names.map((name, i) => (
-            <div key={name}>
-              <label className="draftcheck">
-                <input
-                  type="checkbox"
-                  checked={selected.includes(name)}
-                  onChange={(e) =>
-                    setSelected(
-                      e.target.checked
-                        ? [...selected, name]
-                        : selected.filter((n) => n !== name),
-                    )
-                  }
-                />{' '}
-                {name}
-              </label>
-              {selected.includes(name) && (
-                <details>
-                  <summary>Уточнить название или количество</summary>
-                  <label>
-                    Название продукта
-                    <input
-                      name={'name-' + i}
-                      defaultValue={name}
-                      required
-                      maxLength={100}
-                    />
-                  </label>
-                  <FieldGrid>
-                    <label>
-                      Остаток
-                      <input
-                        type="number"
-                        step="any"
-                        min="0.001"
-                        max="100000"
-                        placeholder="Необязательно"
-                        name={'qty-' + i}
-                      />
-                    </label>
-                    <label>
-                      Единица
-                      <select name={'unit-' + i}>
-                        {['шт', 'г', 'мл'].map((u) => (
-                          <option key={u}>{u}</option>
-                        ))}
-                      </select>
-                    </label>
-                  </FieldGrid>
-                </details>
-              )}
-            </div>
-          ))}
-          <button className="primary" disabled={!selected.length}>
-            Добавить в запасы
-          </button>
-        </form>
-      )}
+      {!!names?.length && <PhotoStockReview c={c} names={names} />}
     </>
   )
 }
