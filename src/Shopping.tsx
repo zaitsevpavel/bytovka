@@ -559,7 +559,7 @@ export function Shopping({ c }: { c: Controls }) {
                           ? ' · для меню'
                           : ' · вручную'}
                       </p>
-                      {hasUnmeasuredStock(h, i.name) && (
+                      {hasUnmeasuredStock(h, i) && (
                         <small>Есть в запасах · уточните количество</small>
                       )}
                       {h.extra.some((x) => key(x) === k && !x.checked) && (

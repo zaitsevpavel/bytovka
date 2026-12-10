@@ -16,7 +16,7 @@ export type Ingredient = {
   optional?: boolean
   alternatives?: string[]
 }
-export type StockItem = Ingredient | { name: string; qty: null; unit: '' }
+export type StockItem = Ingredient | { name: string; qty: null; unit: string }
 export type Recipe = {
   description?: string
   image?: string
@@ -370,34 +370,44 @@ export function ingredients(text: string): Ingredient[] {
 export const displayQty = (q: number) =>
   new Intl.NumberFormat('ru', { maximumFractionDigits: 2 }).format(q)
 const stockName = (name: string) => name.trim().toLocaleLowerCase('ru')
-export function hasUnmeasuredStock(home: Home, name: string) {
+export function compatibleStock(
+  a: Pick<StockItem, 'name' | 'unit'>,
+  b: Pick<StockItem, 'name' | 'unit'>,
+) {
+  return (
+    stockName(a.name) === stockName(b.name) &&
+    (!a.unit || !b.unit || key(a) === key(b))
+  )
+}
+export function hasUnmeasuredStock(
+  home: Home,
+  item: Pick<Ingredient, 'name' | 'unit'>,
+) {
   return home.stock.some(
-    (row) => row.qty === null && stockName(row.name) === stockName(name),
+    (row) => row.qty === null && compatibleStock(row, item),
   )
 }
 export function stockAmount(item: StockItem) {
   return item.qty === null
-    ? 'Есть · количество не указано'
+    ? 'Есть · количество не указано' + (item.unit ? ' (' + item.unit + ')' : '')
     : displayQty(item.qty) + ' ' + item.unit
 }
 export function addStock(h: Home, item: StockItem) {
-  const name = stockName(item.name)
   if (item.qty === null) {
     if (
       h.stock.some(
         (row) =>
-          stockName(row.name) === name && (row.qty === null || row.qty > 0),
+          compatibleStock(row, item) &&
+          (row.qty === null ? Boolean(row.unit) || !item.unit : row.qty > 0),
       )
     )
       return
-    h.stock = h.stock.filter(
-      (row) => stockName(row.name) !== name || row.qty !== 0,
-    )
+    h.stock = h.stock.filter((row) => !compatibleStock(row, item))
     h.stock.push({ ...item })
     return
   }
   h.stock = h.stock.filter(
-    (row) => row.qty !== null || stockName(row.name) !== name,
+    (row) => row.qty !== null || !compatibleStock(row, item),
   )
   const existing = h.stock.find((row) => key(row) === key(item))
   if (existing && existing.qty !== null) existing.qty += item.qty

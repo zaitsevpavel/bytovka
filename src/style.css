@@ -930,6 +930,27 @@ fieldset .draftcheck {
 .choice-list .draftcheck + .draftcheck {
   border-top: 1px solid var(--line);
 }
+.photo-review {
+  overflow-wrap: anywhere;
+}
+.photo-review .draftcheck small {
+  display: block;
+}
+.photo-review details > label,
+.photo-review .fields {
+  margin-block-start: var(--space-2);
+}
+.photo-quantity {
+  display: grid;
+  grid-template-columns: minmax(0, 12rem) auto;
+  align-items: end;
+  justify-content: start;
+  gap: var(--space-2);
+}
+.photo-quantity > span {
+  align-self: end;
+  line-height: 44px;
+}
 .mealday {
   margin-block: var(--space-4);
 }
